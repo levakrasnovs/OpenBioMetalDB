@@ -46,7 +46,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=20261128-release`);
+  const response = await fetch(`c/${id}.json?v=20261128-2e31f76715`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -109,7 +109,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=20261128-release`;
+const structureUrl = id => `s/${id}.svg?v=20261128-2e31f76715`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean);
 
@@ -137,7 +137,7 @@ function card(c, o = {}) {
   if (c.k.mp) s.push(`<span class="ms" title="Melting Point">${dataIcon('mp')}MP</span>`);
   return `<a class="card" href="#/c/${c.id}">${img(c.id, label(c))}<div class="meta">
     <div class="oid">${c.id} · ${esc(c.m)}</div>
-    ${c.name ? `<div class="nm" title="${esc(c.name)}">${esc(c.name)}</div>` : ''}
+    ${c.name || c.f ? `<div class="nm" title="${esc(c.name || c.f)}">${c.name ? esc(c.name) : ionFormula(c.f)}</div>` : ''}
     <div class="mini-stats">${s.join('')}<span class="ms">${c.p} paper${c.p > 1 ? 's' : ''}</span></div></div></a>`;
 }
 
@@ -147,7 +147,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
   !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 async function route() {
   hideTip();
-  if (!IDX) { IDX = await fetch('index.json?v=20261128-release').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=20261128-release').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=20261128-2e31f76715').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=20261128-2e31f76715').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -237,7 +237,7 @@ const loadScript = src => new Promise((res, rej) => { const s = document.createE
 async function chem() {
   if (!RD) { await loadScript(RDV + 'RDKit_minimal.js'); RD = await initRDKitModule({ locateFile: () => RDV + 'RDKit_minimal.wasm' }); }
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=20261128-release').then(r => r.json());
+    LIG = await fetch('ligands.json?v=20261128-2e31f76715').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -1491,14 +1491,15 @@ async function compoundPage(id, controlId) {
   const { dark, light, controls } = data;
   const catalogReturn = history.state?.catalogReturn;
   const reportedNames = c.names.filter(name => name.toLowerCase() !== c.name?.toLowerCase());
+  const heading = c.name ? esc(c.name) : (c.f ? ionFormula(c.f) : '');
   app.innerHTML = `<div class="page">
   <p class="crumbs"><a href="#/">Home</a> / <a href="#/compounds">Compounds</a> / <a href="#/compounds?metal=${esc(metalsOf(c.m)[0])}">${esc(c.m)}</a> / ${id}</p>
   <p><a class="btn ghost" id="back-to-results" href="${esc(catalogReturn ?? '#/compounds')}"><span aria-hidden="true">←</span> Back to results</a></p>
   <div class="chead">
     <div class="struct" style="aspect-ratio:21/17"><img src="${structureUrl(id)}" alt="" onerror="this.outerHTML='<span>No structure drawn</span>'"></div>
     <div>
-      <div class="idrow">${c.name ? `<span class="oidbig">${id}</span>` : `<h1 class="oidbig">${id}</h1>`}<button class="copy" data-copy="${id}">copy ID</button>${c.kt !== 'structure' ? '<span class="badge other">matched by ligands</span>' : ''}</div>
-      ${c.name ? `<h1>${esc(c.name)}</h1>` : ''}
+      <div class="idrow">${heading ? `<span class="oidbig">${id}</span>` : `<h1 class="oidbig">${id}</h1>`}<button class="copy" data-copy="${id}">copy ID</button>${c.kt !== 'structure' ? '<span class="badge other">matched by ligands</span>' : ''}</div>
+      ${heading ? `<h1>${heading}</h1>` : ''}
       <dl class="props">
         ${c.clinical ? clinicalDetails(c.clinical) : ''}
         <dt>Metal</dt><dd>${esc(c.m)}</dd>
