@@ -180,6 +180,10 @@ nav a.on{color:var(--text)}
 .catalog-heading{max-width:none;margin-bottom:18px}
 .catalog-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 20px}
 .catalog-title h2{margin:0}
+.catalog-result-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;max-width:100%}
+.catalog-sort{display:flex;align-items:center;gap:6px;max-width:100%;color:var(--muted);font-size:13px}
+.catalog-sort select{min-width:0;min-height:36px}
+@media (max-width:540px){.catalog-result-controls{width:100%;justify-content:space-between;column-gap:8px}.catalog-sort select{min-height:44px}}
 .catalog-count{color:var(--accent2);font-size:clamp(22px,2.5vw,30px);font-weight:700;line-height:1.2;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
 .cat{display:grid;grid-template-columns:280px minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:20px;align-items:start}
 .cat>section{grid-column:2;grid-row:2;min-width:0}
@@ -262,6 +266,7 @@ nav a.on{color:var(--text)}
 .card .meta{padding:10px 12px 12px}
 .card .oid{font:600 12px "JetBrains Mono",monospace;color:var(--accent2)}
 .card .nm{font-weight:600;margin:2px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .oid + .mini-stats{margin-top:6px}
 .mini-stats{display:flex;flex-wrap:wrap;gap:4px}
 .ms{font:600 10.5px "JetBrains Mono",monospace;padding:2px 7px;border-radius:999px;background:var(--bg2);color:var(--muted)}
 .ms.clinical-fda,.ms.clinical-jp,.ms.clinical-cn{color:var(--accent2)}
@@ -281,8 +286,8 @@ nav a.on{color:var(--text)}
 .page{max-width:1240px;margin:0 auto;padding:30px 28px 60px}
 .crumbs{color:var(--muted);font-size:13px;margin-bottom:14px}.crumbs a{color:var(--muted)}
 .chead{display:grid;grid-template-columns:minmax(260px,420px) 1fr;gap:28px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px}
-.chead h1{font-size:clamp(28px,3.4vw,44px);margin:4px 0 6px;letter-spacing:-1px;word-break:break-word}
-.oidbig{font:700 15px "JetBrains Mono",monospace;color:var(--accent2);letter-spacing:.5px}
+.chead h1:not(.oidbig){font-size:clamp(28px,3.4vw,44px);margin:4px 0 6px;letter-spacing:-1px;word-break:break-word}
+.oidbig{font:700 15px "JetBrains Mono",monospace;color:var(--accent2);letter-spacing:.5px;margin:0}
 .idrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .copy{border:1px solid var(--line);background:var(--bg2);color:var(--muted);border-radius:8px;font:500 11px Inter;padding:3px 8px;cursor:pointer}
 .props{display:grid;grid-template-columns:120px 1fr;gap:6px 14px;margin:16px 0 0;font-size:14px}
@@ -368,7 +373,7 @@ nav a.on{color:var(--text)}
 .record-table td{white-space:normal;vertical-align:top}
 .record-table td:is(.lp-result,.study-result){font-family:"JetBrains Mono",monospace;white-space:nowrap}
 .record-table td code,.record-table td a{overflow-wrap:anywhere}
-.record-table :is(th,td) small{display:block;color:var(--muted);margin-top:2px}
+.record-table :is(th,td) small,.study-compound-id{display:block;color:var(--muted);margin-top:2px}
 .record-details-toggle[aria-expanded="true"]{color:var(--accent2);border-color:var(--accent2)}
 .record-details td{background:var(--bg2)}
 .record-details-body{padding:9px 2px;max-width:min(78ch,calc(100vw - 94px));line-height:1.6}
