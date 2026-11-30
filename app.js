@@ -46,7 +46,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=20261129-release`);
+  const response = await fetch(`c/${id}.json?v=20261130-release`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -109,7 +109,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=20261129-release`;
+const structureUrl = id => `s/${id}.svg?v=20261130-release`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean);
 
@@ -150,7 +150,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
   !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 async function route() {
   hideTip();
-  if (!IDX) { IDX = await fetch('index.json?v=20261129-release').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=20261129-release').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=20261130-release').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=20261130-release').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -229,7 +229,8 @@ function home() {
 }
 function go(q) {
   q = (q || '').trim(); if (!q) return;
-  if (BY[q.toUpperCase()]) location.hash = '/c/' + q.toUpperCase();
+  const id = q.toUpperCase();
+  if (BY[id]) location.hash = '/c/' + id;
   else location.hash = '/compounds?q=' + encodeURIComponent(q);
 }
 
@@ -240,7 +241,7 @@ const loadScript = src => new Promise((res, rej) => { const s = document.createE
 async function chem() {
   if (!RD) { await loadScript(RDV + 'RDKit_minimal.js'); RD = await initRDKitModule({ locateFile: () => RDV + 'RDKit_minimal.wasm' }); }
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=20261129-release').then(r => r.json());
+    LIG = await fetch('ligands.json?v=20261130-release').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
