@@ -41,7 +41,8 @@ const pRef = (d, n) => {
   if (!m) return `<b>${esc(d)}</b>`;
   const authors = pAu(m, n);
   const separator = authors ? (authors.endsWith('.') ? ' ' : '. ') : '';
-  return `<b>${tHtml(m.t || d)}</b><br>${esc(authors)}${separator}<i>${esc(m.j)}</i>, ${m.y ?? ''}`;
+  const date = formatPaperDate(m);
+  return `<b>${tHtml(m.t || d)}</b><br>${esc(authors)}${separator}<i>${esc(m.j)}</i>${date ? ', ' + esc(date) : ''}`;
 };
 const cache = {};
 async function loadCompound(id) {
@@ -2243,7 +2244,7 @@ function showLiterature(c) {
   const papers = c.dois.map(d => {
     const kinds = Object.keys(KIND).filter(k => c[k]?.some(r => matchesPaper(r, d))).map(k => KIND[k]);
     const html = `<a class="row" href="#/paper/${encodeURIComponent(d)}"><span class="pref">${pRef(d, 3)}</span><span>${kinds.join(' · ')} · ${(IDX.papers[d] || []).length} compounds</span></a>`;
-    return { doi: d, year: PM[d]?.y ?? null, html };
+    return { doi: d, dateOrder: paperDateOrder(PM[d]), html };
   });
   if (papers.length) {
     csvButton($('#lit > .study-heading')).onclick = () => downloadCSV(`${c.id}-literature.csv`,
@@ -2251,8 +2252,8 @@ function showLiterature(c) {
   }
   const render = () => {
     const direction = sort?.value === 'oldest' ? 1 : -1;
-    papers.sort((a, b) => Number(a.year == null) - Number(b.year == null) ||
-      direction * (a.year - b.year) || a.doi.localeCompare(b.doi));
+    papers.sort((a, b) => Number(!a.dateOrder) - Number(!b.dateOrder) ||
+      direction * (a.dateOrder - b.dateOrder) || a.doi.localeCompare(b.doi));
     list.innerHTML = papers.map(paper => paper.html).join('');
   };
   if (sort) sort.onchange = render;
