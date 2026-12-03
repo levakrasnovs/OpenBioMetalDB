@@ -162,7 +162,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
   !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 async function route() {
   hideTip();
-  if (!IDX) { IDX = await fetch('index.json?v=84').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=8').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=84').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=9').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -506,6 +506,20 @@ const PUBLICATION_PERIODS = [
   ['2025-plus', '2025+', Infinity],
 ];
 const publicationYear = value => /^[1-9]\d{3}$/.test(String(value)) ? Number(value) : null;
+const paperDate = meta => meta?.d || String(publicationYear(meta?.y) ?? '');
+const paperDateOrder = meta => Number(paperDate(meta).replaceAll('-', '').padEnd(8, '0'));
+const fullPaperDate = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+});
+const monthPaperDate = new Intl.DateTimeFormat('en-GB', {
+  month: 'short', year: 'numeric', timeZone: 'UTC',
+});
+function formatPaperDate(meta) {
+  const date = paperDate(meta);
+  if (date.length <= 4) return date;
+  const formatter = date.length === 7 ? monthPaperDate : fullPaperDate;
+  return formatter.format(new Date(date));
+}
 const NO_RANGE_DATA = ['no-data', 'No data'];
 const rangeOption = (value, ranges) => value === NO_RANGE_DATA[0] ? NO_RANGE_DATA : ranges.find(([id]) => id === value);
 const rangeFor = (value, ranges) => Number.isFinite(value) ? ranges.find(([, , upper]) => value < upper)[0] : '';
@@ -565,7 +579,7 @@ function catalog(q) {
   const journalKey = meta => meta?.j?.trim().replace(/\s+/g, ' ').toLowerCase();
   for (const [doi, ids] of paperEntries) {
     const meta = PM[doi];
-    const year = publicationYear(meta?.y);
+    const year = publicationYear(paperDate(meta).slice(0, 4));
     const name = meta?.j?.trim().replace(/\s+/g, ' ');
     if (year === null && !name) continue;
     const journal = journalKey(meta);
@@ -1208,7 +1222,7 @@ function catalog(q) {
       const meta = PM[doi];
       if (st.journal && journalKey(meta) !== st.journal) return false;
       if (!customYears && !st.pubYear) return true;
-      const year = publicationYear(meta?.y);
+      const year = publicationYear(paperDate(meta).slice(0, 4));
       return year !== null && (customYears ? matchesCustomYear(year) : rangeFor(year, PUBLICATION_PERIODS) === st.pubYear);
     };
     if (F) {
@@ -1256,14 +1270,14 @@ function catalog(q) {
     if (showPapers) {
       const order = paperSort.value;
       const papers = [...paperCounts].sort(([a, aCount], [b, bCount]) => {
-        const byYear = (publicationYear(PM[b]?.y) ?? 0) - (publicationYear(PM[a]?.y) ?? 0);
-        return (order === 'count' ? bCount - aCount : 0) || byYear || a.localeCompare(b);
+        const byDate = paperDateOrder(PM[b]) - paperDateOrder(PM[a]);
+        return (order === 'count' ? bCount - aCount : 0) || byDate || a.localeCompare(b);
       });
       catalogDownload.onclick = () => downloadCSV('OBMD-papers.csv',
         [...PAPER_CSV_FIELDS, 'Matching_complexes'], papers.map(([doi, n]) => [...paperCSVRow(doi), n]));
       paperResults.innerHTML = papers.slice(0, shown).map(([doi, n]) => {
         const meta = PM[doi];
-        const citation = [meta && pAu(meta, 3), meta?.j, publicationYear(meta?.y)].filter(Boolean).join(' · ');
+        const citation = [meta && pAu(meta, 3), meta?.j, formatPaperDate(meta)].filter(Boolean).join(' · ');
         return `<a class="catalog-paper-row" href="#/paper/${encodeURIComponent(doi)}">
           <strong>${tHtml(meta?.t || doi)}</strong>
           ${citation ? `<small>${esc(citation)}</small>` : ''}
@@ -1738,8 +1752,10 @@ function catalog(q) {
 /* ---------- paper ---------- */
 async function paperPage(d) {
   const ids = IDX.papers[d] || [];
+  const meta = PM[d];
+  const date = formatPaperDate(meta);
   app.innerHTML = `<div class="page"><p class="crumbs"><a href="#/">Home</a> / Paper</p>
-    <div class="sec-head phead"><p class="eyebrow">Paper</p><h2>${tHtml(PM[d]?.t || d)}</h2>${PM[d] ? `<p>${esc(pAu(PM[d]))}</p><p><i>${esc(PM[d].j)}</i>, ${PM[d].y ?? ''}</p>` : ''}<p>Original article: ${doiExt(d)}</p></div>
+    <div class="sec-head phead"><p class="eyebrow">Paper</p><h2>${tHtml(meta?.t || d)}</h2>${meta ? `<p>${esc(pAu(meta))}</p><p><i>${esc(meta.j)}</i>${date ? ', ' + esc(date) : ''}</p>` : ''}<p>Original article: ${doiExt(d)}</p></div>
     <section aria-labelledby="paperCompounds">
       <h3 id="paperCompounds">${ids.length} compound${ids.length === 1 ? '' : 's'}</h3>
       <div class="grid">${ids.map(i => card(BY[i])).join('')}</div>
