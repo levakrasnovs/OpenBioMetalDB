@@ -46,7 +46,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=69`);
+  const response = await fetch(`c/${id}.json?v=79`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -91,7 +91,7 @@ const cytoType = row => row.Type || 'IC50';
 const cytoLabel = type => type.replace(/50$/, '₅₀');
 const cytoCounts = compound => compound.cyto_types ?? { IC50: compound.k.ic50 || 0 };
 const isCellular50 = type => /^[a-z]+50$/i.test(type);
-const controlHref = comparison => `#/c/${encodeURIComponent(comparison.compound_id)}?control=${encodeURIComponent(comparison.measurement_id)}`;
+const controlHref = comparison => `#/c/${encodeURIComponent(comparison.compound_id)}`;
 const PHOTO_LABEL = 'Photocytotoxicity';
 const PHOTO_SHORT_LABEL = 'Photo';
 const DATA_ICONS = {
@@ -109,7 +109,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=20261130-batch4`;
+const structureUrl = id => `s/${id}.svg?v=20261203-oxazoline`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean);
 
@@ -123,7 +123,7 @@ function card(c, o = {}) {
   }
   if (o.sim != null) s.push(`<span class="ms sim">sim ${o.sim.toFixed(2)}</span>`);
   const count = cytoCounts(c).IC50;
-  if (count) {
+  if (count && !o.icMatch) {
     const lineCount = c.cell_line_count;
     const lines = lineCount ? ` · ${lineCount.toLocaleString('en')} cell line${lineCount === 1 ? '' : 's'}` : '';
     s.push(`<span class="ms ic">${dataIcon('ic50')}${count.toLocaleString('en')} ${cytoLabel('IC50')} value${count === 1 ? '' : 's'}${lines}</span>`);
@@ -138,7 +138,8 @@ function card(c, o = {}) {
   return `<a class="card" href="#/c/${c.id}">${img(c.id, label(c))}<div class="meta">
     <div class="oid">${c.id} · ${esc(c.m)}</div>
     ${c.name || c.f ? `<div class="nm" title="${esc(c.name || c.f)}">${c.name ? esc(c.name) : ionFormula(c.f)}</div>` : ''}
-    <div class="mini-stats">${s.join('')}<span class="ms">${c.p} paper${c.p > 1 ? 's' : ''}</span></div></div></a>`;
+    ${o.icMatch ?? ''}
+    <div class="mini-stats">${s.join('')}<span class="ms">${c.p}${o.icMatch ? ' total' : ''} paper${c.p === 1 ? '' : 's'}</span></div></div></a>`;
 }
 
 /* ---------- routing ---------- */
@@ -146,16 +147,27 @@ const canonicalPaperDoi = doi => {
   const key = doi.trim().toLowerCase();
   return IDX.paper_aliases?.[key] ?? key;
 };
+function paperDoiForQuery(query) {
+  let value = query.trim().replace(/^doi:\s*/i, '');
+  const resolver = /^(?:https?:\/\/)?(?:dx\.)?doi\.org\//i;
+  if (resolver.test(value)) {
+    try { value = decodeURIComponent(value.replace(resolver, '').split(/[?#]/, 1)[0]); }
+    catch { return ''; }
+  }
+  if (!value.startsWith('10.')) return '';
+  const key = canonicalPaperDoi(value);
+  return Object.hasOwn(IDX.papers, key) ? key : '';
+}
 const followsLink = event => !event.defaultPrevented && event.button === 0 &&
   !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 async function route() {
   hideTip();
-  if (!IDX) { IDX = await fetch('index.json?v=71').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=5').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=84').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=8').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
   if (path.startsWith('/c/')) {
-    return compoundPage(path.slice(3), q.get('control'));
+    return compoundPage(path.slice(3));
   }
   if (path.startsWith('/paper/')) {
     const source = path.slice(7);
@@ -165,6 +177,7 @@ async function route() {
   }
   if (path === '/compounds') return catalog(q);
   if (path === '/data') return dataPage();
+  if (path === '/related-research') return relatedResearchPage();
   scrollTo(0, 0); home();
 }
 addEventListener('hashchange', route);
@@ -236,15 +249,81 @@ function go(q) {
 
 /* ---------- chemistry in the browser (RDKit.js), loaded on first structure search ---------- */
 const RDV = 'https://unpkg.com/@rdkit/rdkit@2025.3.4-1.0.0/dist/';
-let RD = null, LIG = null;
+let RD = null, LIG = null, rdkitLoading = null;
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+async function loadRDKit() {
+  if (RD) return RD;
+  rdkitLoading ??= loadScript(RDV + 'RDKit_minimal.js')
+    .then(() => initRDKitModule({ locateFile: () => RDV + 'RDKit_minimal.wasm' }))
+    .catch(error => { rdkitLoading = null; throw error; });
+  return RD = await rdkitLoading;
+}
 async function chem() {
-  if (!RD) { await loadScript(RDV + 'RDKit_minimal.js'); RD = await initRDKitModule({ locateFile: () => RDV + 'RDKit_minimal.wasm' }); }
+  await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=16').then(r => r.json());
+    LIG = await fetch('ligands.json?v=22').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
+}
+const hasDativeBonds = smiles => /->|<-/.test(smiles);
+async function loadEditorLayout(smiles) {
+  try {
+    const response = await fetch('api/layout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ smiles }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.ok) return (await response.json()).molfile;
+  } catch {
+    // The catalog can also be hosted as static files.
+  }
+  return null;
+}
+let complexIndexLoading;
+function loadComplexIndex() {
+  complexIndexLoading ??= fetch('complexes.json?v=9').then(response => {
+    if (!response.ok) throw new Error('The complex search index could not load.');
+    return response.json();
+  }).catch(error => { complexIndexLoading = null; throw error; });
+  return complexIndexLoading;
+}
+let coreCountsLoading;
+function loadCoreCounts() {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=8').then(response => {
+    if (!response.ok) throw new Error('The coordination core index could not load.');
+    return response.json();
+  }).then(index => {
+    const counts = new Map();
+    for (const ids of Object.values(index)) {
+      const published = new Set(ids.filter(id => Object.hasOwn(BY, id)));
+      for (const id of published) counts.set(id, published.size);
+    }
+    return counts;
+  }).catch(error => { coreCountsLoading = null; throw error; });
+  return coreCountsLoading;
+}
+async function exactComplexSearch(smiles) {
+  const rdkit = await loadRDKit();
+  const molecule = rdkit.get_mol(smiles);
+  if (!molecule) throw new Error('Invalid complex SMILES');
+  let key;
+  try { key = molecule.get_smiles(); } finally { molecule.delete(); }
+  const index = await loadComplexIndex();
+  return { ids: new Set(Object.hasOwn(index, key) ? index[key] : []), score: null, metalWarn: [] };
+}
+async function coreSearch(smiles) {
+  const response = await fetch('api/coordination-core', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ smiles }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !Array.isArray(data?.ids)) {
+    throw new Error(data?.error ?? 'Coordination core search is unavailable on this server.');
+  }
+  return { ids: new Set(data.ids), score: null, metalWarn: [] };
 }
 const POP = Uint8Array.from({ length: 256 }, (_, i) => { let c = 0; while (i) { c += i & 1; i >>= 1; } return c; });
 const packFp = s => Uint8Array.from({ length: s.length / 8 }, (_, k) => parseInt(s.substr(k * 8, 8), 2));
@@ -254,6 +333,20 @@ const ligScaf = i => LIG.scm[i] || (LIG.scm[i] = LIG.sc[i] ? RD.get_mol(LIG.sc[i
 const hit = (m, q) => m && m.is_valid() && m.get_substruct_match(q) !== '{}';
 const same = (a, b) => hit(a, b) && hit(b, a);
 const METALS = new Set('Li Na K Be Mg Ca Sr Ba Al Ga In Tl Ge Sn Pb Sb Bi Sc Ti V Cr Mn Fe Co Ni Cu Zn Y Zr Nb Mo Tc Ru Rh Pd Ag Cd Hf Ta W Re Os Ir Pt Au Hg La Ce Pr Nd Sm Eu Gd Tb Dy Ho Er Tm Yb Lu'.split(' '));
+function editorMolfile(rdkit, molecule, molfile) {
+  const canonical = molecule.get_smiles();
+  const preservesStructure = block => {
+    const restored = rdkit.get_mol(block);
+    try { return restored?.get_smiles() === canonical; } finally { restored?.delete(); }
+  };
+  // Ketcher may turn the explicit valence on a metal into implicit hydrogens.
+  const withoutMetalValence = molfile.replace(/^M  V30 \d+ ([A-Z][a-z]?) .+$/gm, (line, element) =>
+    METALS.has(element) ? line.replace(/ VAL=\d+\b/, '') : line);
+  if (withoutMetalValence !== molfile && preservesStructure(withoutMetalValence)) {
+    return { molfile: withoutMetalValence, preserved: true };
+  }
+  return { molfile, preserved: preservesStructure(molfile) };
+}
 /* Bemis-Murcko scaffold, same rule as RDKit MurckoScaffold: strip side chains, keep =X on ring/linker atoms */
 function scaffoldOf(mol) {
   const j = JSON.parse(mol.get_json()), M = j.molecules[0], D = j.defaults?.atom || {};
@@ -287,6 +380,8 @@ function scaffoldOf(mol) {
 }
 /* returns {ids:Set, score:Map|null} in the Streamlit sense: every query ligand must be present */
 async function structureSearch(smi, mode, thr) {
+  if (mode === 'complex') return exactComplexSearch(smi);
+  if (mode === 'core') return coreSearch(smi);
   await chem();
   const frags = smi.split('.').map(s => s.trim()).filter(Boolean);
   const qs = frags.map(s => RD.get_mol(s));
@@ -317,7 +412,8 @@ async function structureSearch(smi, mode, thr) {
 
 /* ---------- catalog ---------- */
 const SCAFFOLDS = [
-  { id: 'ru-piano-stool', metal: 'Ru', name: 'Ru piano stool' },
+  { id: 'pt-ii-four-coordinate', metal: 'Pt', ox: '2', name: 'Four-coordinate Pt(II)' },
+  { id: 'ru-piano-stool', metal: 'Ru', name: 'Ru piano stool', templateId: 'OBMD001565' },
   { id: 'au-linear', metal: 'Au', ox: '1', name: 'Linear Au(I)', image: 'img/au-linear.svg' },
   { id: 'ir-bis-cn', metal: 'Ir', ox: '3', name: 'Ir(III) bis(C,N)', image: 'img/ir-bis-cn.svg' },
   { id: 'pt-iv-octahedral', metal: 'Pt', ox: '4', name: 'Six-coordinate Pt(IV)', image: 'img/pt-iv-octahedral.svg' },
@@ -337,14 +433,33 @@ const SCAFFOLDS = [
   { id: 'cu-phen', metal: 'Cu', name: 'Cu–phen' },
   { id: 'ru-terpy', metal: 'Ru', ox: '2', name: 'Ru(II)–terpy' },
   { id: 'pt-ii-n2cl2', metal: 'Pt', ox: '2', name: 'Pt(II)–N₂Cl₂' },
+  { id: 'pt-ii-oo-chelate', metal: 'Pt', ox: '2', name: 'Pt(II) O,O chelate' },
+  { id: 'pt-ii-tridentate', metal: 'Pt', ox: '2', name: 'Pt(II) tridentate chelate' },
+  { id: 'pt-ii-pr3', metal: 'Pt', ox: '2', name: 'Pt(II)–PR₃' },
+  { id: 'pt-ii-cn-chelate', metal: 'Pt', ox: '2', name: 'Cyclometalated Pt(II) C,N' },
+  { id: 'pt-ii-nhc', metal: 'Pt', ox: '2', name: 'Pt(II)–NHC' },
   { id: 'tc-tricarbonyl', metal: 'Tc', ox: '1', name: 'Tc(I) tricarbonyl' },
   { id: 'ru-cp-piano-stool', metal: 'Ru', ox: '2', name: 'Ru(II) η⁵-Cp piano stool' },
 ];
-const MODES = [['full', 'Full molecule match'], ['scaffold', 'Scaffold-based'], ['sub', 'Substructure'], ['sim', 'Similarity']];
+const STRUCTURE_MODES = [
+  ['Complex', [['complex', 'Exact complex match'], ['core', 'Coordination core']]],
+  ['Ligand', [['full', 'Exact ligand match'], ['sub', 'Ligand substructure'],
+    ['scaffold', 'Ligand scaffold'], ['sim', 'Ligand similarity']]],
+];
+const isComplexMode = mode => mode === 'complex' || mode === 'core';
 const VISIBLE_SCAFFOLDS = 3;
 const FILTER_KIND = { ...KIND, efficacy: 'in vivo', ic50: 'IC₅₀', photo: PHOTO_SHORT_LABEL, mp: 'MP' };
 const FILTER_DATA_ORDER = [...COMPOUND_DATA_ORDER, 'mp'];
 const FILTER_TITLES = { ic50: 'Includes all cellular endpoints with a 50 index', mp: 'Melting Point' };
+function paperDataBadges(doi) {
+  const kinds = IDX.paper_data?.[doi];
+  if (!kinds?.length) return '';
+  return `<span class="mini-stats">${FILTER_DATA_ORDER.filter(kind => kinds.includes(kind)).map(kind => {
+    const color = kind === 'ic50' || kind === 'photo' ? ' ic' : kind === 'logp' ? ' lp' : IV.includes(kind) ? ' iv' : '';
+    const title = kind === 'ic50' ? 'Cytotoxicity' : FILTER_KIND[kind];
+    return `<span class="ms${color}">${dataIcon(kind)}${title}</span>`;
+  }).join('')}</span>`;
+}
 const CLINICAL_FILTERS = { approved: 'Approved', trials: CLINICAL_LABELS.trials };
 let cachedStructureSearch;
 const OXIDATION_ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
@@ -401,29 +516,80 @@ const meltingRanges = intervals => MELTING_POINT_RANGES.filter(([, , upper], i) 
     : from < upper && to >= lower);
 }).map(([id]) => id);
 const formatCount = new Intl.NumberFormat('en');
+const icMatchNumber = new Intl.NumberFormat('en', { maximumSignificantDigits: 4 });
+function catalogICMatch(measurements, lineNames) {
+  const lines = new Set(), times = new Set(), papers = new Set(), qualified = new Set();
+  let low = Infinity, high = -Infinity;
+  for (const [line, time, value, paper, sign] of measurements) {
+    if (lineNames[line] && lineNames[line] !== '?') lines.add(lineNames[line]);
+    if (Number.isFinite(time)) times.add(time);
+    if (paper != null) papers.add(paper);
+    if (sign) qualified.add(sign + icMatchNumber.format(value));
+    else {
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+  }
+  const quantity = (n, label) => `${formatCount.format(n)} ${label}${n === 1 ? '' : 's'}`;
+  const exact = low === Infinity ? '' : low === high ? icMatchNumber.format(low)
+    : `${icMatchNumber.format(low)}–${icMatchNumber.format(high)}`;
+  const terms = [exact, ...[...qualified].slice(0, exact ? 1 : 2)].filter(Boolean);
+  const extra = terms.length < qualified.size + Number(!!exact) ? '…' : '';
+  const context = [
+    lines.size === 1 ? [...lines][0] : lines.size > 1 ? quantity(lines.size, 'cell line') : '',
+    times.size === 1 ? `${[...times][0]} h` : times.size > 1 ? quantity(times.size, 'exposure time') : '',
+  ].filter(Boolean);
+  const counts = [quantity(measurements.length, 'matching measurement')];
+  if (papers.size) counts.push(quantity(papers.size, 'paper'));
+  return `<div class="card-ic-match"><strong>${dataIcon('ic50')}IC₅₀ ${esc(terms.join(', '))}${extra} µM</strong>
+    ${context.length ? `<span>${esc(context.join(' · '))}</span>` : ''}
+    <small>${counts.join(' · ')}</small></div>`;
+}
 function catalog(q) {
   const C = IDX.compounds, LN = IDX.lines, ORG = IDX.organ;
   const requestedMode = q.get('mode');
   const requestedThreshold = Number(q.get('thr'));
   const CS = {
     smi: q.get('smi')?.trim() || '',
-    mode: MODES.some(([mode]) => mode === requestedMode) ? requestedMode : 'full',
+    mode: STRUCTURE_MODES.some(([, modes]) => modes.some(([mode]) => mode === requestedMode)) ? requestedMode : 'complex',
     thr: requestedThreshold >= .3 && requestedThreshold <= 1 ? Math.round(requestedThreshold * 20) / 20 : .7,
     res: null,
   };
+  if (hasDativeBonds(CS.smi) && !isComplexMode(CS.mode)) CS.mode = 'complex';
   if (cachedStructureSearch?.smi === CS.smi && cachedStructureSearch.mode === CS.mode && cachedStructureSearch.thr === CS.thr) {
     CS.res = cachedStructureSearch.res;
   }
   const publicationsByCompound = new Map();
-  for (const [doi, ids] of Object.entries(IDX.papers)) {
-    const year = publicationYear(PM[doi]?.y);
-    if (year === null) continue;
-    const period = rangeFor(year, PUBLICATION_PERIODS);
+  const journalNames = new Map();
+  const paperEntries = Object.entries(IDX.papers);
+  const journalKey = meta => meta?.j?.trim().replace(/\s+/g, ' ').toLowerCase();
+  for (const [doi, ids] of paperEntries) {
+    const meta = PM[doi];
+    const year = publicationYear(meta?.y);
+    const name = meta?.j?.trim().replace(/\s+/g, ' ');
+    if (year === null && !name) continue;
+    const journal = journalKey(meta);
+    if (journal && !journalNames.has(journal)) journalNames.set(journal, name);
+    const period = year === null ? '' : rangeFor(year, PUBLICATION_PERIODS);
     for (const id of ids) {
-      if (!publicationsByCompound.has(id)) publicationsByCompound.set(id, { years: new Set(), periods: new Set() });
+      if (!publicationsByCompound.has(id)) {
+        publicationsByCompound.set(id, { years: new Set(), periods: new Set(), journals: new Map() });
+      }
       const publication = publicationsByCompound.get(id);
-      publication.years.add(year);
-      publication.periods.add(period);
+      if (year !== null) {
+        publication.years.add(year);
+        publication.periods.add(period);
+      }
+      if (journal) {
+        if (!publication.journals.has(journal)) {
+          publication.journals.set(journal, { years: new Set(), periods: new Set() });
+        }
+        const journalPublication = publication.journals.get(journal);
+        if (year !== null) {
+          journalPublication.years.add(year);
+          journalPublication.periods.add(period);
+        }
+      }
     }
   }
   const oxidationStates = new Map();
@@ -447,6 +613,7 @@ function catalog(q) {
   const requestedMelting = q.get('mp');
   const requestedICRange = q.get('ic50');
   const requestedSort = q.get('sort');
+  const requestedPaperSort = q.get('paperSort');
   const tissue = q.get('tissue');
   const line = LN.indexOf(q.get('line'));
   const time = Number(q.get('time'));
@@ -456,6 +623,7 @@ function catalog(q) {
   };
   const lo = readICLimit('icMin'), hi = readICLimit('icMax');
   const requestedPeriod = q.get('pubYear');
+  const requestedJournal = q.get('journal')?.trim().replace(/\s+/g, ' ').toLowerCase();
   const yearFrom = publicationYear(q.get('yearFrom')), yearTo = publicationYear(q.get('yearTo'));
   const metal = metalCounts.has(requestedMetal) ? requestedMetal : 'All';
   const scaffold = SCAFFOLDS.find(item => item.id === q.get('scaffold')
@@ -471,7 +639,7 @@ function catalog(q) {
     melting: rangeOption(requestedMelting, MELTING_POINT_RANGES)?.[0] ?? '',
     pubYear: yearFrom === null && yearTo === null && PUBLICATION_PERIODS.some(([id]) => id === requestedPeriod)
       ? requestedPeriod : '',
-    yearFrom, yearTo,
+    yearFrom, yearTo, journal: journalNames.has(requestedJournal) ? requestedJournal : '',
     has: new Set(requestedData.filter(k => Object.hasOwn(FILTER_KIND, k) || Object.hasOwn(CLINICAL_FILTERS, k))),
     tissue: Object.values(ORG).includes(tissue) ? tissue : '',
     line: line >= 0 ? String(line) : '',
@@ -489,14 +657,9 @@ function catalog(q) {
     </details>
   </div>`;
   app.innerHTML = `<div class="page"><div class="sec-head catalog-heading"><p class="eyebrow">Compounds</p>
-    <div class="catalog-title"><h2>Search the registry</h2>
-      <div class="catalog-result-controls">
-        <span class="catalog-count" id="cnt" role="status" tabindex="-1"></span>
-        <div class="catalog-sort">
-          <label for="sort">Sort</label>
-          <select class="search-mode" id="sort"><option value="p">Most papers</option><option value="new">Latest publication</option><option value="old">First publication</option></select>
-        </div>
-      </div>
+    <div class="catalog-title-row">
+      <h2>Search the registry</h2>
+      <span class="catalog-count" id="cnt" role="status"></span>
     </div>
   </div>
   <button type="button" class="btn catalog-filter-toggle" id="catalog-filter-toggle" aria-expanded="false" aria-controls="catalog-structure catalog-picker">
@@ -504,14 +667,16 @@ function catalog(q) {
   </button>
   <div class="sbox" id="catalog-structure">
     <div class="srow">
-      <input id="smi" placeholder='Ligand SMILES — use "." to combine several ligands' value="${esc(CS.smi)}" spellcheck="false">
+      <input id="smi" aria-label="Ligand or complex SMILES" placeholder="Ligand or complex SMILES" value="${esc(CS.smi)}" spellcheck="false">
       <button class="btn ghost" id="sclr" title="Clear">✕</button><button class="btn ghost" id="sdraw">✏ Draw</button>
-      <select class="search-mode" id="smode" aria-label="Structure search mode">${MODES.map(([key, label]) => `<option value="${key}"${key === CS.mode ? ' selected' : ''}>${label}</option>`).join('')}</select>
+      <button type="button" class="btn disclosure-btn" id="scaffold-library-toggle" aria-controls="scaffold-library" aria-expanded="false">Scaffolds</button>
+      <select class="search-mode" id="smode" aria-label="Structure search mode">${STRUCTURE_MODES.map(([group, modes]) =>
+        `<optgroup label="${group}">${modes.map(([key, label]) =>
+          `<option value="${key}"${key === CS.mode ? ' selected' : ''}>${label}</option>`).join('')}</optgroup>`).join('')}</select>
       <button class="btn" id="sgo">Search</button>
     </div>
     <div class="sprev" id="sprev"></div>
-    <div class="scaffold-library" id="scaffold-library" role="group" aria-labelledby="scaffold-label">
-      <h3 id="scaffold-label">Complex scaffolds</h3>
+    <div class="scaffold-library" id="scaffold-library" role="group" aria-label="Complex scaffolds" hidden>
       <div class="scaffold-list" id="scaffold-list">${SCAFFOLDS.map(item => `
         <button type="button" class="scaffold-option" data-scaffold="${item.id}" aria-pressed="false" hidden>
           <img src="${item.image || `img/${item.id}.svg`}" width="120" height="78" alt="">
@@ -519,6 +684,7 @@ function catalog(q) {
         </button>`).join('')}
         <button type="button" class="btn disclosure-btn" id="scaffold-toggle" aria-controls="scaffold-list" aria-expanded="false" hidden>Show all</button>
       </div>
+      <p class="smsg" id="scaffold-empty" hidden>No scaffolds match the current filters.</p>
     </div>
     <label class="thr" id="thrBox"${CS.mode === 'sim' ? '' : ' hidden'}>Tanimoto ≥ <b id="thrV">${CS.thr.toFixed(2)}</b><input type="range" id="thr" min="0.3" max="1" step="0.05" value="${CS.thr}"></label>
     <p class="smsg" id="smsg" role="status"></p>
@@ -559,26 +725,61 @@ function catalog(q) {
         <input id="fyearto" type="number" min="1000" max="9999" step="1" placeholder="To year" aria-label="Publication year to" value="${st.yearTo ?? ''}">
       </div>
       <p class="smsg warn" id="pubyear-error" role="status"></p>
+      ${countedFilter('fjournal', 'Journal', '<input type="search" id="journal-search" placeholder="Search journals" aria-label="Search journals" autocomplete="off" spellcheck="false">')}
       <button type="button" class="btn catalog-show-results" id="catalog-show-results">Show results</button>
     </aside>
-    <section aria-label="Search results"><div class="grid" id="grid"></div><button class="btn ghost more" id="more">Show more</button></section>
+    <section id="catalog-results" aria-label="Search results">
+      <div class="catalog-result-controls">
+        <div class="catalog-result-tabs" role="group" aria-label="Result type">
+          <button type="button" class="btn ghost" data-view="complexes" aria-controls="grid">Complexes <span class="facet-count"></span></button>
+          <button type="button" class="btn ghost" data-view="papers" aria-controls="paper-results">Papers <span class="facet-count"></span></button>
+        </div>
+        <div class="catalog-result-actions">
+          <div class="catalog-sort" id="catalog-sort">
+            <label for="sort">Sort</label>
+            <select class="search-mode" id="sort"><option value="p">Most papers</option><option value="new">Latest publication</option><option value="old">First publication</option></select>
+          </div>
+          <div class="catalog-sort" id="catalog-paper-sort" hidden>
+            <label for="paper-sort">Sort</label>
+            <select class="search-mode" id="paper-sort"><option value="new">Newest first</option><option value="count">Most matching complexes</option></select>
+          </div>
+        </div>
+      </div>
+      <p class="smsg warn" id="catalog-export-error" role="status"></p>
+      <a class="catalog-paper-match" id="paper-match" hidden></a>
+      <div class="grid" id="grid"></div>
+      <div class="catalog-paper-results" id="paper-results" hidden></div>
+      <button class="btn ghost more" id="more">Show more</button>
+    </section>
   </div></div>
-  <div class="modal" id="dmodal" hidden><div class="mbox kbox"><div class="mhead"><b>Draw a ligand</b><button class="btn ghost" id="dclose">✕</button></div>
-    <iframe id="kframe" title="Ketcher"></iframe><p class="muted" style="font-size:12px;margin:8px 0">Draw the free ligand without the metal and press <b>Apply</b>. Use the Metal filter for the metal.</p></div></div>`;
+  <div class="modal" id="dmodal" hidden><div class="mbox kbox"><div class="mhead"><div class="drawing-tools"><b>Draw a structure</b>
+    <select class="search-mode" id="drawing-scaffold" aria-label="Load scaffold"><option value="">Load scaffold</option>${
+      SCAFFOLDS.map(item => `<option value="${item.id}">${esc(item.name)}</option>`).join('')
+    }</select></div><button class="btn ghost" id="dclose">✕</button></div>
+    <p class="smsg" id="ketcher-status" role="status"></p><iframe id="kframe" title="Ketcher"></iframe><p class="muted" style="font-size:12px;margin:8px 0">Paste a coordination SMILES into the editor to load it. <b>Apply</b> searches using the edited structure.</p></div></div>`;
   const sort = $('#sort');
+  const paperSort = $('#paper-sort');
+  paperSort.value = requestedPaperSort === 'count' ? 'count' : 'new';
   const similaritySort = new Option('Most similar', 'sim');
   const lowestICSort = new Option('Lowest IC₅₀', 'ic');
   let requestedOrder = ['p', 'new', 'old', 'sim', 'ic'].includes(requestedSort) ? requestedSort : '';
   const savedPosition = history.state?.catalogPosition;
   let returnPosition = savedPosition?.hash === location.hash ? savedPosition : null;
   let shown = returnPosition?.shown ?? 60;
+  let resultView = q.get('view') === 'papers' ? 'papers' : 'complexes';
   let searchVersion = 0;
   const searchButton = $('#sgo');
   const filtersToggle = $('#catalog-filter-toggle');
   const grid = $('#grid');
+  const results = $('#catalog-results');
+  const catalogDownload = csvButton($('.catalog-result-actions', results));
+  const catalogExportError = $('#catalog-export-error');
+  const paperResults = $('#paper-results');
+  const resultTabs = [...results.querySelectorAll('[data-view]')];
+  const paperMatch = $('#paper-match');
   if (returnPosition?.filtersOpen) filtersToggle.setAttribute('aria-expanded', 'true');
-  grid.addEventListener('click', event => {
-    const cardLink = event.target.closest('a.card');
+  results.addEventListener('click', event => {
+    const cardLink = event.target.closest('a.card, a.catalog-paper-row, #paper-match');
     if (!cardLink || !followsLink(event)) return;
     event.preventDefault();
     const catalogHash = location.hash;
@@ -592,11 +793,20 @@ function catalog(q) {
         cardHref,
         cardTop: cardLink.getBoundingClientRect().top,
         filtersOpen: filtersToggle.getAttribute('aria-expanded') === 'true',
+        scaffoldsOpen: !scaffoldLibrary.hidden,
+        allScaffoldsOpen: scaffoldList.classList.contains('expanded'),
       },
     }, '');
     history.pushState({ catalogReturn: catalogHash }, '', cardHref);
     route();
   });
+  for (const tab of resultTabs) tab.onclick = () => {
+    if (resultView === tab.dataset.view) return;
+    resultView = tab.dataset.view;
+    shown = 60;
+    updateCatalogUrl();
+    render();
+  };
   const filterCount = $('#filter-count');
   const activeFilters = $('#active-filters');
   const filterToolbar = $('#catalog-toolbar');
@@ -622,6 +832,7 @@ function catalog(q) {
       ['melting', activeMelting && (activeMelting === NO_RANGE_DATA ? 'MP: No data' : `MP ${activeMelting[1]} °C`)],
       ['pubYear', activePublicationPeriod && `Published: ${activePublicationPeriod[1]}`],
       ['customYears', customPublicationPeriod() && `Published: ${customYears}`],
+      ['journal', journalNames.get(st.journal)],
       ...[...st.has].map(kind => [`data:${kind}`, CLINICAL_FILTERS[kind] ?? FILTER_KIND[kind], kind]),
       ['tissue', st.tissue],
       ['line', st.line !== '' && String(LN[st.line])],
@@ -656,9 +867,22 @@ function catalog(q) {
   const metalButtons = $('#mchips').querySelectorAll('[data-m]');
   const dataButtons = $('#catalog-picker').querySelectorAll('[data-k]');
   const scaffoldLibrary = $('#scaffold-library');
+  const scaffoldLibraryToggle = $('#scaffold-library-toggle');
   const scaffoldList = $('#scaffold-list');
   const scaffoldButtons = [...scaffoldList.querySelectorAll('[data-scaffold]')];
   const scaffoldToggle = $('#scaffold-toggle');
+  const setScaffoldLibrary = open => {
+    scaffoldLibrary.hidden = !open;
+    scaffoldLibraryToggle.setAttribute('aria-expanded', open);
+  };
+  const setAllScaffolds = open => {
+    scaffoldList.classList.toggle('expanded', open);
+    scaffoldToggle.setAttribute('aria-expanded', open);
+    scaffoldToggle.textContent = open ? 'Show less' : 'Show all';
+  };
+  if (returnPosition?.scaffoldsOpen) setScaffoldLibrary(true);
+  if (returnPosition?.allScaffoldsOpen) setAllScaffolds(true);
+  scaffoldLibraryToggle.onclick = () => setScaffoldLibrary(scaffoldLibrary.hidden);
   const addCount = (counts, key) => counts.set(key, (counts.get(key) || 0) + 1);
   const addRangeCount = (counts, range) => {
     addCount(counts, '');
@@ -674,7 +898,7 @@ function catalog(q) {
     filter.querySelector('summary .counted-option').innerHTML = optionContent(value, label, summaryBadge);
     filter.querySelector('.counted-options').innerHTML = visible.map(([value, label]) =>
       `<button type="button" class="counted-option" data-value="${esc(value)}" aria-pressed="${value === selected}">${optionContent(value, label)}</button>`).join('')
-      || '<p class="counted-empty" role="status">No matching cell lines</p>';
+      || '<p class="counted-empty" role="status">No matching options</p>';
   };
   const setRangeOptions = (filter, ranges, counts, selected) => {
     const covered = counts.get('covered') || 0;
@@ -778,7 +1002,7 @@ function catalog(q) {
     }
     ranked.sort((a, b) => countFor(b) - countFor(a));
     ranked.forEach((button, i) => button.classList.toggle('scaffold-extra', i >= VISIBLE_SCAFFOLDS));
-    scaffoldLibrary.hidden = !ranked.length;
+    $('#scaffold-empty').hidden = !!ranked.length;
     scaffoldToggle.hidden = ranked.filter(countFor).length <= VISIBLE_SCAFFOLDS;
     if (!scaffoldToggle.hidden) ranked.splice(VISIBLE_SCAFFOLDS, 0, scaffoldToggle);
 
@@ -805,16 +1029,20 @@ function catalog(q) {
     const sortMode = missingSimilarity ? 'p' : requestedOrder || (R?.score ? 'sim' : 'p');
     sort.value = sortMode;
     const required = [...st.has];
-    const paperIds = t.startsWith('10.') ? new Set(IDX.papers[canonicalPaperDoi(t)] || []) : null;
+    const paperDoi = paperDoiForQuery(t);
+    const paperIds = paperDoi ? new Set(IDX.papers[paperDoi]) : null;
     const scaffoldMetal = SCAFFOLDS.find(item => item.id === st.scaffold)?.metal;
     const metals = new Map(), nuclearity = new Map(), composition = new Map(), oxidation = new Map();
     const weights = new Map(), logpValues = new Map(), meltingPoints = new Map();
-    const publicationCounts = new Map();
+    const publicationCounts = new Map(), journalCounts = new Map();
     const customYears = customPublicationPeriod();
     const matchesCustomYear = year => (st.yearFrom === null || year >= st.yearFrom) && (st.yearTo === null || year <= st.yearTo);
+    const matchesPublicationYear = publication => customYears
+      ? publication && [...publication.years].some(matchesCustomYear)
+      : !st.pubYear || publication?.periods.has(st.pubYear);
     const scaffolds = new Map();
     const cytotoxicity = { tissue: new Map(), line: new Map(), time: new Map(), icRange: new Map() };
-    const bestIC = new Map(), rows = [];
+    const bestIC = new Map(), matchedIC = new Map(), rows = [];
     for (const c of C) {
       if (R && !R.ids.has(c.id)) continue;
       if (t && !label(c).toLowerCase().includes(t) && !c.id.toLowerCase().includes(t) &&
@@ -836,31 +1064,36 @@ function catalog(q) {
       const meltingOK = !st.melting || (st.melting === NO_RANGE_DATA[0]
         ? !meltingRangeIds.length : meltingRangeIds.includes(st.melting));
       const publication = publicationsByCompound.get(c.id);
-      const yearOK = customYears
-        ? publication && [...publication.years].some(matchesCustomYear)
-        : !st.pubYear || publication?.periods.has(st.pubYear);
+      const selectedPublication = st.journal ? publication?.journals.get(st.journal) : publication;
+      const journalOK = !st.journal || !!selectedPublication;
+      const publicationOK = journalOK && matchesPublicationYear(selectedPublication);
       const otherFacetsOK = metalOK && scaffoldOK && oxOK && nucleiOK && compositionOK;
 
-      if (otherFacetsOK && weightOK && logpOK && meltingOK && yearOK) countCytotoxicity(c.ics, cytotoxicity);
-      if (F) {
-        const values = c.ics.filter(icOk).map(([, , value]) => value);
-        if (!values.length) continue;
-        if (sortMode === 'ic') bestIC.set(c.id, Math.min(...values));
-      }
+      if (otherFacetsOK && weightOK && logpOK && meltingOK && publicationOK) countCytotoxicity(c.ics, cytotoxicity);
+      const icMatches = F ? c.ics.filter(icOk) : null;
+      if (F && !icMatches.length) continue;
       if (otherFacetsOK) {
-        if (logpOK && meltingOK && yearOK) addRangeCount(weights, weightRange);
-        if (weightOK && meltingOK && yearOK) addRangeCount(logpValues, logpRange);
-        if (weightOK && logpOK && yearOK) {
+        if (logpOK && meltingOK && publicationOK) addRangeCount(weights, weightRange);
+        if (weightOK && meltingOK && publicationOK) addRangeCount(logpValues, logpRange);
+        if (weightOK && logpOK && publicationOK) {
           addCount(meltingPoints, '');
           if (meltingRangeIds.length) addCount(meltingPoints, 'covered');
           for (const id of meltingRangeIds) addCount(meltingPoints, id);
         }
         if (weightOK && logpOK && meltingOK) {
-          addCount(publicationCounts, '');
-          if (publication) for (const period of publication.periods) addCount(publicationCounts, period);
+          if (journalOK) {
+            addCount(publicationCounts, '');
+            if (selectedPublication) {
+              for (const period of selectedPublication.periods) addCount(publicationCounts, period);
+            }
+          }
+          if (matchesPublicationYear(publication)) addCount(journalCounts, '');
+          if (publication) for (const [journal, journalPublication] of publication.journals) {
+            if (matchesPublicationYear(journalPublication)) addCount(journalCounts, journal);
+          }
         }
       }
-      if (!weightOK || !logpOK || !meltingOK || !yearOK) continue;
+      if (!weightOK || !logpOK || !meltingOK || !publicationOK) continue;
       if (nucleiOK && compositionOK) {
         if (scaffoldOK) addCount(metals, 'All');
         for (const element of new Set(elements)) {
@@ -888,7 +1121,13 @@ function catalog(q) {
       if (nucleiOK && compositionOK) {
         addCount(oxidation, '');
         if (state) addCount(oxidation, state);
-        if (oxOK) rows.push(c);
+        if (oxOK) {
+          rows.push(c);
+          if (icMatches) {
+            matchedIC.set(c.id, icMatches);
+            if (sortMode === 'ic') bestIC.set(c.id, icMatches.reduce((min, [, , value]) => Math.min(min, value), Infinity));
+          }
+        }
       }
     }
     for (const button of metalButtons) {
@@ -914,6 +1153,19 @@ function catalog(q) {
     const reversedYears = st.yearFrom !== null && st.yearTo !== null && st.yearFrom > st.yearTo;
     $('#pubyear-error').textContent = reversedYears ? 'Start year must be before or equal to the end year.' : '';
     for (const id of ['fyearfrom', 'fyearto']) $(`#${id}`).setAttribute('aria-invalid', reversedYears);
+    const journals = [...new Set([...journalCounts.keys(), st.journal])].filter(Boolean)
+      .sort((a, b) => (journalCounts.get(b) || 0) - (journalCounts.get(a) || 0) ||
+        journalNames.get(a).localeCompare(journalNames.get(b)));
+    const journalOptions = [['', 'All journals'], ...journals.map(journal => [journal, journalNames.get(journal)])];
+    const journalSearch = $('#journal-search');
+    journalSearch.oninput = () => {
+      const term = journalSearch.value.trim().toLowerCase();
+      const visibleJournals = term ? journalOptions.filter(([value]) => value.includes(term)) : journalOptions;
+      const filter = $('#fjournal');
+      setOptions(filter, journalOptions, journalCounts, st.journal, visibleJournals);
+      filter.querySelector('.counted-options').scrollTop = 0;
+    };
+    journalSearch.oninput();
     renderScaffolds(scaffolds);
     renderCytotoxicity(cytotoxicity, rows.length);
     const options = oxOptions(st.metal);
@@ -950,18 +1202,107 @@ function catalog(q) {
       const x = key(a), y = key(b);
       return x < y ? -1 : x > y ? 1 : 0;
     });
+    const paperCounts = new Map();
+    const matchesPaperQuery = doi => {
+      if (paperDoi && doi !== paperDoi) return false;
+      const meta = PM[doi];
+      if (st.journal && journalKey(meta) !== st.journal) return false;
+      if (!customYears && !st.pubYear) return true;
+      const year = publicationYear(meta?.y);
+      return year !== null && (customYears ? matchesCustomYear(year) : rangeFor(year, PUBLICATION_PERIODS) === st.pubYear);
+    };
+    if (F) {
+      for (const matches of matchedIC.values()) {
+        const sources = new Set(matches.map(([, , , source]) => IDX.ic_sources?.[source]).filter(Boolean));
+        for (const doi of sources) if (matchesPaperQuery(doi)) addCount(paperCounts, doi);
+      }
+    } else {
+      const resultIds = new Set(rows.map(c => c.id));
+      for (const [doi, ids] of paperEntries) {
+        if (!matchesPaperQuery(doi)) continue;
+        const count = ids.reduce((n, id) => n + Number(resultIds.has(id)), 0);
+        if (count) paperCounts.set(doi, count);
+      }
+    }
+
+    const showPapers = resultView === 'papers';
+    for (const tab of resultTabs) {
+      const isPapers = tab.dataset.view === 'papers';
+      tab.setAttribute('aria-pressed', String(showPapers === isPapers));
+      tab.querySelector('.facet-count').textContent = formatCount.format(isPapers ? paperCounts.size : rows.length);
+    }
+    $('#catalog-sort').hidden = showPapers;
+    $('#catalog-paper-sort').hidden = !showPapers;
+    const resultCount = showPapers ? paperCounts.size : rows.length;
+    catalogDownload.disabled = !resultCount || searchButton.disabled;
+    catalogExportError.textContent = '';
     const count = $('#cnt');
-    const total = `${rows.length.toLocaleString('en')} ${rows.length === 1 ? 'result' : 'results'}`;
+    const total = `${formatCount.format(resultCount)} ${resultCount === 1 ? 'result' : 'results'}`;
     if (count.textContent !== total) count.textContent = total;
     renderActiveFilters();
-    grid.innerHTML = rows.slice(0, shown).map(c => card(c, { sim: R?.score?.get(c.id) })).join('');
-    $('#more').style.display = rows.length > shown ? '' : 'none';
+    paperMatch.hidden = showPapers || !paperDoi;
+    if (paperDoi && paperMatch.dataset.doi !== paperDoi) {
+      paperMatch.dataset.doi = paperDoi;
+      paperMatch.href = `#/paper/${encodeURIComponent(paperDoi)}`;
+      paperMatch.innerHTML = `<span><strong>${tHtml(PM[paperDoi]?.t || paperDoi)}</strong>
+        ${PM[paperDoi]?.t ? `<small>${esc(paperDoi)}</small>` : ''}${paperDataBadges(paperDoi)}</span>
+        <span class="catalog-paper-action">View paper <span aria-hidden="true">→</span></span>`;
+    }
+    grid.hidden = showPapers;
+    grid.innerHTML = showPapers ? '' : rows.slice(0, shown).map(c => card(c, {
+      sim: R?.score?.get(c.id), icMatch: F ? catalogICMatch(matchedIC.get(c.id), LN) : '',
+    })).join('');
+    paperResults.hidden = !showPapers;
+    if (showPapers) {
+      const order = paperSort.value;
+      const papers = [...paperCounts].sort(([a, aCount], [b, bCount]) => {
+        const byYear = (publicationYear(PM[b]?.y) ?? 0) - (publicationYear(PM[a]?.y) ?? 0);
+        return (order === 'count' ? bCount - aCount : 0) || byYear || a.localeCompare(b);
+      });
+      catalogDownload.onclick = () => downloadCSV('OBMD-papers.csv',
+        [...PAPER_CSV_FIELDS, 'Matching_complexes'], papers.map(([doi, n]) => [...paperCSVRow(doi), n]));
+      paperResults.innerHTML = papers.slice(0, shown).map(([doi, n]) => {
+        const meta = PM[doi];
+        const citation = [meta && pAu(meta, 3), meta?.j, publicationYear(meta?.y)].filter(Boolean).join(' · ');
+        return `<a class="catalog-paper-row" href="#/paper/${encodeURIComponent(doi)}">
+          <strong>${tHtml(meta?.t || doi)}</strong>
+          ${citation ? `<small>${esc(citation)}</small>` : ''}
+          <div class="catalog-paper-summary">
+            <span class="catalog-paper-count">${formatCount.format(n)} matching complex${n === 1 ? '' : 'es'}</span>
+            ${paperDataBadges(doi)}
+          </div>
+        </a>`;
+      }).join('') || '<p class="catalog-paper-empty">No papers match the current filters.</p>';
+    } else {
+      const exportComplexes = async () => {
+        catalogExportError.textContent = '';
+        catalogDownload.disabled = true;
+        try {
+          const index = await loadComplexIndex();
+          const smiles = new Map(Object.entries(index).flatMap(([smi, ids]) => ids.map(id => [id, smi])));
+          downloadCSV('OBMD-complexes.csv',
+            ['OBMD_ID', 'Name', 'Metal', 'Formula', 'SMILES', 'Oxidation_state', 'Nuclearity', 'Molecular_weight_g_mol',
+              'Papers', ...(F ? ['Matching_IC50_measurements'] : [])],
+            rows.map(c => [c.id, c.name, c.m, c.f, smiles.get(c.id), c.ox, c.nuclearity, c.mw, c.p,
+              ...(F ? [matchedIC.get(c.id).length] : [])]));
+        } catch {
+          if (catalogDownload.onclick === exportComplexes) {
+            catalogExportError.textContent = 'Could not load structures for the CSV. Try again.';
+          }
+        } finally {
+          if (catalogDownload.onclick === exportComplexes) catalogDownload.disabled = searchButton.disabled;
+        }
+      };
+      catalogDownload.onclick = exportComplexes;
+    }
+    $('#more').style.display = resultCount > shown ? '' : 'none';
     if (returnPosition && !searchButton.disabled) {
       const position = returnPosition;
       returnPosition = null;
       requestAnimationFrame(() => {
-        if (!grid.isConnected) return;
-        const cardLink = grid.querySelector(`a[href="${CSS.escape(position.cardHref)}"]`);
+        if (!results.isConnected) return;
+        const cardLink = [...results.querySelectorAll(`a[href="${CSS.escape(position.cardHref)}"]`)]
+          .find(link => link.getClientRects().length);
         const top = cardLink
           ? window.scrollY + cardLink.getBoundingClientRect().top - position.cardTop
           : position.scrollY;
@@ -970,13 +1311,26 @@ function catalog(q) {
     }
   };
   const preview = () => {
-    const s = $('#smi').value.trim(); if (!s || !RD) { $('#sprev').innerHTML = ''; return; }
+    const s = $('#smi').value.trim();
+    const container = $('#sprev');
+    if (!s || !RD || isComplexMode(CS.mode) || hasDativeBonds(s)) {
+      container.replaceChildren();
+      return;
+    }
     const m = RD.get_mol(s);
-    $('#sprev').innerHTML = m && m.is_valid() ? `<div class="pimg">${m.get_svg(140, 100)}</div><code>${esc(s)}</code>` : '<span class="warn">Invalid SMILES</span>';
+    try {
+      container.innerHTML = m?.is_valid() ? `<div class="pimg">${m.get_svg(140, 100)}</div><code>${esc(s)}</code>`
+        : '<span class="warn">Invalid SMILES</span>';
+    } finally { m?.delete(); }
   };
   const run = async () => {
     const search = ++searchVersion;
     const smi = CS.smi = $('#smi').value.trim();
+    if (hasDativeBonds(smi) && !isComplexMode(CS.mode)) {
+      $('#smode').value = CS.mode = 'complex';
+      $('#thrBox').hidden = true;
+    }
+    if (isComplexMode(CS.mode)) preview();
     const { mode, thr } = CS;
     const current = () => searchButton.isConnected && search === searchVersion;
     if (!smi) {
@@ -984,7 +1338,8 @@ function catalog(q) {
       updateCatalogUrl();
       shown = 60; render(); return;
     }
-    $('#smsg').innerHTML = '<span class="spin"></span> ' + (RD ? 'Searching…' : 'Loading the chemistry engine…'); searchButton.disabled = true;
+    $('#smsg').innerHTML = '<span class="spin"></span> ' + (RD || mode === 'core' ? 'Searching…' : 'Loading the chemistry engine…'); searchButton.disabled = true;
+    catalogDownload.disabled = true;
     renderActiveFilters();
     await new Promise(r => setTimeout(r, 30));
     if (!current()) return;
@@ -993,7 +1348,7 @@ function catalog(q) {
       if (!current()) return;
       CS.res = result; preview();
       cachedStructureSearch = { smi, mode, thr, res: result };
-      $('#smsg').innerHTML = result.metalWarn.length ? `<span class="warn">The query contains ${result.metalWarn.join(', ')}. Enter ligand SMILES only and use the Metal filter.</span>` : '';
+      $('#smsg').innerHTML = result.metalWarn.length ? `<span class="warn">The query contains ${result.metalWarn.join(', ')}. Select Exact complex match to search for the full structure.</span>` : '';
     } catch (e) {
       if (!current()) return;
       CS.res = null; $('#smsg').innerHTML = `<span class="warn">${esc(e.message || 'The chemistry engine could not load.')}</span>`;
@@ -1001,11 +1356,22 @@ function catalog(q) {
     updateCatalogUrl();
     searchButton.disabled = false; shown = 60; render();
   };
-  $('#sgo').onclick = run; $('#smi').onkeydown = e => e.key === 'Enter' && run();
+  $('#sgo').onclick = run;
+  $('#smi').onkeydown = event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      run();
+    }
+  };
   $('#smi').oninput = () => { if (RD) preview(); };
   const clearStructure = () => { $('#smi').value = ''; run(); };
   $('#sclr').onclick = clearStructure;
-  $('#smode').onchange = e => { CS.mode = e.target.value; $('#thrBox').hidden = CS.mode !== 'sim'; if (CS.smi) run(); };
+  $('#smode').onchange = e => {
+    CS.mode = e.target.value;
+    $('#thrBox').hidden = CS.mode !== 'sim';
+    preview();
+    if (CS.smi) run();
+  };
   $('#thr').oninput = e => { CS.thr = +e.target.value; $('#thrV').textContent = CS.thr.toFixed(2); };
   $('#thr').onchange = () => CS.smi && run();
   $('#cq').oninput = e => { st.q = e.target.value; updateCatalogUrl(); shown = 60; render(); };
@@ -1028,10 +1394,12 @@ function catalog(q) {
     ]) {
       if (value != null && value !== '') params.set(key, value); else params.delete(key);
     }
-    for (const key of ['pubYear', 'yearFrom', 'yearTo']) {
+    for (const key of ['pubYear', 'yearFrom', 'yearTo', 'journal']) {
       if (st[key]) params.set(key, st[key]); else params.delete(key);
     }
     if (st.scaffold) params.set('scaffold', st.scaffold); else params.delete('scaffold');
+    if (resultView === 'papers') params.set('view', 'papers'); else params.delete('view');
+    if (paperSort.value !== 'new') params.set('paperSort', paperSort.value); else params.delete('paperSort');
     const query = params.toString();
     history.replaceState(history.state, '', `#/compounds${query ? '?' + query : ''}`);
   };
@@ -1046,11 +1414,7 @@ function catalog(q) {
     shown = 60;
     render();
   };
-  scaffoldToggle.onclick = () => {
-    const expanded = scaffoldList.classList.toggle('expanded');
-    scaffoldToggle.setAttribute('aria-expanded', expanded);
-    scaffoldToggle.textContent = expanded ? 'Show less' : 'Show all';
-  };
+  scaffoldToggle.onclick = () => setAllScaffolds(!scaffoldList.classList.contains('expanded'));
   scaffoldList.onclick = e => {
     const button = e.target.closest('[data-scaffold]');
     const item = SCAFFOLDS.find(item => item.id === button?.dataset.scaffold);
@@ -1081,7 +1445,7 @@ function catalog(q) {
   for (const [id, key] of [
     ['fox', 'ox'], ['fnuclearity', 'nuclearity'], ['fcomposition', 'composition'],
     ['fweight', 'weight'], ['flogp', 'logp'], ['fmelting', 'melting'],
-    ['ftis', 'tissue'], ['fline', 'line'], ['ftime', 'time'], ['ficrange', 'icRange'], ['fpubyear', 'pubYear'],
+    ['ftis', 'tissue'], ['fline', 'line'], ['ftime', 'time'], ['ficrange', 'icRange'], ['fpubyear', 'pubYear'], ['fjournal', 'journal'],
   ]) {
     const dropdown = $(`#${id} details`);
     const summary = dropdown.querySelector('summary');
@@ -1194,27 +1558,179 @@ function catalog(q) {
       shown = 60;
       render();
     }
-    (activeFilters.children[position] ?? activeFilters.lastElementChild ?? $('#cnt')).focus({ preventScroll: true });
+    (activeFilters.children[position] ?? activeFilters.lastElementChild ?? resultTabs.find(tab => tab.dataset.view === resultView))
+      .focus({ preventScroll: true });
   };
   $('#freset').onclick = () => {
     searchVersion++;
     CS.smi = '';
     CS.res = null;
-    location.hash = '/compounds?r=' + Date.now();
+    location.hash = '/compounds?r=' + Date.now() + (resultView === 'papers' ? '&view=papers' : '');
   };
   sort.onchange = () => { requestedOrder = sort.value; updateCatalogUrl(); shown = 60; render(); };
+  paperSort.onchange = () => { updateCatalogUrl(); shown = 60; render(); };
   $('#more').onclick = () => { shown += 60; render(); };
   /* drawing: Ketcher (the build shipped with streamlit-ketcher), driven through the Streamlit component protocol */
   const kf = $('#kframe');
-  const kRender = () => kf.contentWindow.postMessage({ isStreamlitMessage: true, type: 'streamlit:render', args: { molecule: $('#smi').value.trim(), height: 520, molecule_format: 'SMILES' }, dfs: [], disabled: false, theme: { base: 'light', primaryColor: '#5b4ae6', backgroundColor: '#ffffff', secondaryBackgroundColor: '#f0f2f6', textColor: '#15172a', font: 'Inter, sans-serif' } }, '*');
-  onmessage = e => {
+  const drawingModal = $('#dmodal');
+  const drawingStatus = $('#ketcher-status');
+  const drawingScaffold = $('#drawing-scaffold');
+  let scaffoldStructures;
+  let drawingInput, drawingReadOnly = false, drawingBusy = false, drawingUpdate = 0;
+  const scaffoldTemplate = async tag => {
+    const [rdkit, index, coreCounts] = await Promise.all([loadRDKit(), loadComplexIndex(), loadCoreCounts()]);
+    const templateId = SCAFFOLDS.find(scaffold => scaffold.id === tag)?.templateId;
+    scaffoldStructures ??= new Map(Object.entries(index)
+      .filter(([smiles]) => hasDativeBonds(smiles))
+      .flatMap(([smiles, ids]) => ids.map(id => [id, smiles])));
+    const candidates = C.filter(c => c.scaffolds?.includes(tag) && scaffoldStructures.has(c.id))
+      .sort((a, b) => Number(b.id === templateId) - Number(a.id === templateId) ||
+        (coreCounts.get(b.id) ?? 0) - (coreCounts.get(a.id) ?? 0) ||
+        (a.mw ?? Infinity) - (b.mw ?? Infinity) || a.id.localeCompare(b.id));
+    for (const candidate of candidates) {
+      const smiles = scaffoldStructures.get(candidate.id);
+      const molecule = rdkit.get_mol(smiles);
+      if (!molecule) continue;
+      try {
+        if (editorMolfile(rdkit, molecule, molecule.get_v3Kmolblock()).preserved) return smiles;
+      } finally {
+        molecule.delete();
+      }
+    }
+    throw new Error('No editable example is available for this scaffold.');
+  };
+  const drawingFormat = (input = drawingInput) => hasDativeBonds(input) ? 'MOLFILE' : 'SMILES';
+  const kRender = async (input = drawingInput, replace = false) => {
+    const format = drawingFormat(input);
+    const update = ++drawingUpdate, frameDocument = kf.contentDocument;
+    const current = () => update === drawingUpdate && kf.isConnected && kf.contentDocument === frameDocument;
+    drawingBusy = replace;
+    let molecule = input, height = 520, disabled = false, message = '';
+    if (format === 'MOLFILE') {
+      drawingStatus.textContent = 'Loading coordination bonds…';
+      try {
+        const rdkit = await loadRDKit();
+        const mol = rdkit.get_mol(input);
+        if (!mol) throw new Error('Invalid coordination SMILES.');
+        try {
+          const canonical = mol.get_smiles();
+          const layout = await loadEditorLayout(canonical);
+          if (!layout) message = 'metal2d layout unavailable. Showing the RDKit layout.';
+          const prepared = editorMolfile(rdkit, mol, layout ?? mol.get_v3Kmolblock());
+          molecule = prepared.molfile;
+          if (layout) height = Math.max(height, Math.min(640, innerHeight - 190));
+          disabled = !prepared.preserved;
+          if (disabled) message = 'Preview only. The editor format cannot preserve all structural details in this SMILES.';
+        } finally {
+          mol.delete();
+        }
+      } catch {
+        molecule = '';
+        disabled = true;
+        message = 'Could not load the coordination SMILES. Check the input and reopen the editor.';
+      }
+    }
+    if (!current()) return;
+    if (replace) {
+      try {
+        if (molecule) {
+          await kf.contentWindow.ketcher.setMolecule(molecule);
+          if (!current()) return;
+          drawingInput = input;
+        }
+      } catch {
+        if (!current()) return;
+        message = 'Could not load the structure in the editor.';
+        molecule = '';
+      } finally {
+        if (current()) drawingBusy = false;
+      }
+      if (!molecule) {
+        drawingStatus.textContent = message;
+        return;
+      }
+    }
+    drawingReadOnly = disabled;
+    drawingStatus.textContent = message;
+    kf.contentWindow.postMessage({ isStreamlitMessage: true, type: 'streamlit:render',
+      args: { molecule, height, molecule_format: format }, dfs: [], disabled,
+      theme: { base: 'light', primaryColor: '#5b4ae6', backgroundColor: '#ffffff',
+        secondaryBackgroundColor: '#f0f2f6', textColor: '#15172a', font: 'Inter, sans-serif' } }, '*');
+  };
+  onmessage = async e => {
     const d = e.data; if (!d || e.source !== kf.contentWindow) return;
     if (d.type === 'streamlit:componentReady') kRender();
     if (d.type === 'streamlit:setFrameHeight') kf.style.height = Math.max(d.height, 520) + 'px';
-    if (d.type === 'streamlit:setComponentValue' && typeof d.value === 'string') { $('#smi').value = d.value; $('#dmodal').hidden = true; run(); }
+    if (d.type === 'streamlit:setComponentValue' && typeof d.value === 'string' && !drawingReadOnly && !drawingBusy && !drawingScaffold.disabled) {
+      let value = d.value;
+      if (drawingFormat() === 'MOLFILE') {
+        const update = drawingUpdate;
+        const editor = kf.contentWindow.ketcher;
+        let mol;
+        try {
+          // Ketcher's local export preserves the donor and bond assignments on the canvas.
+          mol = RD.get_mol(await editor.getMolfile('v2000'));
+          mol ??= RD.get_mol(value);
+          mol ??= RD.get_mol(await editor.getMolfile('v3000'));
+        } catch {
+          // The automatic export may still be readable when an explicit format is unavailable.
+          mol ??= RD.get_mol(value);
+        }
+        if (update !== drawingUpdate || drawingModal.hidden || !kf.isConnected) {
+          mol?.delete();
+          return;
+        }
+        if (!mol) {
+          drawingStatus.textContent = 'Could not read the edited structure as SMILES.';
+          return;
+        }
+        try { value = mol.get_smiles(); } finally { mol.delete(); }
+      }
+      $('#smi').value = value;
+      $('#dmodal').hidden = true;
+      run();
+    }
   };
-  $('#sdraw').onclick = () => { $('#dmodal').hidden = false; if (!kf.src) kf.src = 'vendor/ketcher/index.html?v=2'; else kRender(); };
-  $('#dclose').onclick = () => $('#dmodal').hidden = true;
+  const openDrawing = input => {
+    drawingUpdate++;
+    drawingInput = input;
+    drawingBusy = false;
+    drawingStatus.textContent = '';
+    kf.src = 'vendor/ketcher/index.html?v=3';
+  };
+  drawingScaffold.onchange = async () => {
+    const tag = drawingScaffold.value;
+    if (!tag) return;
+    const update = drawingUpdate;
+    const current = () => kf.isConnected && !drawingModal.hidden && update === drawingUpdate;
+    drawingScaffold.disabled = true;
+    try {
+      const smiles = await scaffoldTemplate(tag);
+      if (!current()) return;
+      if (kf.contentWindow.ketcher) await kRender(smiles, true);
+      else openDrawing(smiles);
+    } catch (error) {
+      if (current()) drawingStatus.textContent = error.message;
+    } finally {
+      drawingScaffold.value = '';
+      drawingScaffold.disabled = false;
+    }
+  };
+  const pasteDrawing = event => {
+    const input = event.clipboardData?.getData('text/plain').trim() || '';
+    if (drawingModal.hidden || !hasDativeBonds(input) || /[\r\n]/.test(input)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    kRender(input, true);
+  };
+  kf.onload = () => kf.contentDocument?.addEventListener('paste', pasteDrawing, true);
+  drawingModal.addEventListener('paste', pasteDrawing, true);
+  $('#sdraw').onclick = () => {
+    drawingModal.hidden = false;
+    const input = $('#smi').value.trim();
+    if (input !== drawingInput) openDrawing(input);
+  };
+  $('#dclose').onclick = () => drawingModal.hidden = true;
   if (CS.smi && RD) preview();
   if (CS.smi && !CS.res) run(); else render();
 }
@@ -1287,7 +1803,7 @@ function showPaperData(container, compounds, source, incomplete) {
     target.innerHTML = studyNavigation(sections) + studySectionMarkup(data)
       + (meltingPoints.length ? meltingPointSection(meltingPoints, true) : '');
     bindSectionNavigation(target);
-    fillStudySections(data);
+    fillStudySections(data, source, meltingPoints);
   };
   if (picker) picker.onchange = render;
   render();
@@ -1312,7 +1828,11 @@ const ZEN = [
   { db: 'MetalLipoDB', doi: '10.5281/zenodo.23084573', title: 'MetalLipoDB: a dataset of experimental octanol-water lipophilicities of metal complexes',
     cite: 'Krasnov, L.; Malikov, D.; Kiseleva, M.; Lvov, A.; Tatarin, S.; Bezzubov, S. MetalLipoDB: a Dataset of Experimental Octanol-Water Lipophilicities of Metal Complexes. Zenodo, <b>2026</b>.' },
 ];
-const doiUrl = d => `<a href="https://doi.org/${d}" target="_blank" rel="noopener">https://doi.org/${d}</a>`;
+const doiUrl = (d, label = `https://doi.org/${d}`) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener">${esc(label)}</a>`;
+const datasetPaperLink = db => {
+  const paper = PAPERS.find(paper => paper.db === db);
+  return paper ? doiUrl(paper.doi, db) : esc(db);
+};
 const plain = h => h.replace(/<[^>]+>/g, '');
 function dataPage() {
   const S = IDX.stats;
@@ -1338,21 +1858,167 @@ function dataPage() {
   scrollTo(0, 0);
 }
 
+const RELATED_RESEARCH = [
+  {
+    topic: 'Structure representation and generation',
+    works: [
+      { title: 'Taming T-REX: a canonical language for geometry-aware generative design of transition-metal complexes',
+        url: 'https://doi.org/10.1039/d6dd00129g',
+        authors: 'Ilia Kevlishvili and Devmin Dorabawila', journal: 'Digital Discovery', published: '2026-05-27',
+        description: 'A text notation for representing metal–ligand connectivity, coordination geometry and stereochemistry.' },
+      { title: 'MeCoBi: A fast and accurate transition metal complex builder that generates 3D structures at scale and enables structure-based machine learning',
+        url: 'https://chemrxiv.org/doi/full/10.26434/chemrxiv.15011867/v2', preprint: true,
+        authors: 'Gustavo Clauss, David R. Husbands, Çağrı Özsan et al.', journal: 'ChemRxiv', published: '2026-11',
+        description: 'Builds 3D metal complexes from ligand SMILES and a specified coordination geometry.' },
+      { title: 'SMILES all around: structure to SMILES conversion for transition metal complexes',
+        url: 'https://link.springer.com/article/10.1186/s13321-025-01008-1',
+        authors: 'Maria H. Rasmussen, Magnus Strandgaard, Julius Seumer et al.', journal: 'Journal of Cheminformatics', published: '2025-04-28',
+        description: 'Converts Cartesian coordinates and total charge into RDKit-readable SMILES for transition-metal complexes.' },
+      { title: 'molSimplify 2.0: Improved Structure Generation for Automating Discovery in Inorganic Molecular and Reticular Chemistry',
+        url: 'https://doi.org/10.1021/acs.jcim.5c02733',
+        authors: 'Gianmarco G. Terrones, Roland G. St. Michel, Jacob W. Toney et al.', journal: 'Journal of Chemical Information and Modeling', published: '2026-03-09',
+        description: 'Extends automated structure generation for inorganic molecules and reticular materials.' },
+      { title: 'ELECTRUM: an electron configuration-based universal metal fingerprint for transition metal compounds',
+        url: 'https://doi.org/10.1039/d5dd00145e',
+        authors: 'Markus Orsi and Angelo Frei', journal: 'Digital Discovery', published: '2025-10-20',
+        description: 'A molecular fingerprint that combines ligand features with the electronic configuration of the metal center.' },
+    ],
+  },
+  {
+    topic: 'Datasets, molecular descriptors and models',
+    works: [
+      { title: 'tmQM Dataset—Quantum Geometries and Properties of 86k Transition Metal Complexes',
+        url: 'https://doi.org/10.1021/acs.jcim.0c01041',
+        authors: 'David Balcells and Bastian Bjerkem Skjelstad', journal: 'Journal of Chemical Information and Modeling', published: '2020-12-28',
+        description: 'Provides quantum-optimized geometries and calculated properties for transition-metal complexes.' },
+      { title: 'Deep learning metal complex properties with natural quantum graphs',
+        url: 'https://doi.org/10.1039/d2dd00129b',
+        authors: 'Hannes Kneiding, Ruslan Lukin, Lucas Lang et al.', journal: 'Digital Discovery', published: '2023-03-23',
+        description: 'Introduces tmQMg, a dataset of natural quantum graphs and calculated properties for 60,000 transition-metal complexes, and benchmarks graph neural networks on it.' },
+      { title: 'tmQMg* Data Set: Excited State Properties of 74k Transition Metal Complexes',
+        url: 'https://doi.org/10.1021/acs.jcim.5c01958',
+        authors: 'Hannes Kneiding and David Balcells', journal: 'Journal of Chemical Information and Modeling', published: '2025-11-10',
+        description: 'Provides calculated excited-state properties for 74,000 transition-metal complexes.' },
+      { title: 'BOS-TMC Data Set: DFT Properties of 159k Experimentally Characterized Transition Metal Complexes Spanning Multiple Charge and Spin States',
+        url: 'https://doi.org/10.1021/acs.jcim.6c01792',
+        authors: 'Aaron G. Garrison, Jacob W. Toney, Tatiana Nikolaeva et al.', journal: 'Journal of Chemical Information and Modeling', published: '2026-09-14',
+        description: 'A dataset of calculated properties across multiple charge and spin states.' },
+      { title: 'The BOS-Lig Data Set: Accurate Ligand Charges from a Consensus Approach for 66,810 Experimentally Synthesized Ligands',
+        url: 'https://doi.org/10.1021/acs.jcim.6c01063',
+        authors: 'Roland G. St Michel, Ryan J. Jang, Aaron G. Garrison et al.', journal: 'Journal of Chemical Information and Modeling', published: '2026-07-27',
+        description: 'Assigns net charges to 66,810 ligands by combining charge balance, metal oxidation states, and evidence across crystal structures.' },
+      { title: 'Physics-based molecular fingerprints from spectral graph theory provide efficient geometry-aware measures of chemical similarity',
+        url: 'https://doi.org/10.1039/d6sc06309h',
+        authors: 'Jacob W. Toney, Ayleen Y. Farnood, Samir Darouich et al.', journal: 'Chemical Science', published: '2026-10-15',
+        description: 'Uses spectral graph fingerprints to compare molecules while accounting for their geometry.' },
+      { title: 'ElemeNet: Multiscale Molecular Machine Learning with Uncertainty Quantification across the Periodic Table',
+        url: 'https://doi.org/10.1021/acs.jcim.6c02178',
+        authors: 'Jacob W. Toney, Samir Darouich, Yiran Wang et al.', journal: 'Journal of Chemical Information and Modeling', published: '2026-10-26',
+        description: 'A molecular machine-learning toolkit with uncertainty estimates and representations that support elements 1–100.' },
+      { title: 'Online OCHEM multi-task model for solubility and lipophilicity prediction of platinum complexes',
+        url: 'https://doi.org/10.1016/j.jinorgbio.2025.112890',
+        authors: 'Nesma Mousa, Hristo P. Varbanov, Vidya Kaipanchery et al.', journal: 'Journal of Inorganic Biochemistry', published: '2025-03-10',
+        description: 'Predicts the solubility and lipophilicity of Pt(II) and Pt(IV) complexes with a joint model.' },
+    ],
+  },
+  {
+    topic: 'Predicting metal–ligand coordination',
+    works: [
+      { title: 'Graph neural networks for predicting metal–ligand coordination of transition metal complexes',
+        url: 'https://doi.org/10.1073/pnas.2415658122',
+        authors: 'Jacob W. Toney, Roland G. St. Michel, Aaron G. Garrison et al.', journal: 'Proceedings of the National Academy of Sciences', published: '2025-10-14',
+        description: 'Predicts how many ligand atoms coordinate to a metal and identifies the donor atoms.' },
+      { title: 'Identifying Dynamic Metal–Ligand Coordination Modes with Ensemble Learning',
+        url: 'https://doi.org/10.1021/jacs.5c17169',
+        authors: 'Jacob W. Toney, Roland G. St. Michel, Aaron G. Garrison et al.', journal: 'Journal of the American Chemical Society', published: '2025-12-16',
+        description: 'Uses ensemble learning to identify alternative metal–ligand binding modes.' },
+      { title: 'Hybrid Computational Strategy for Predicting Complex Ligand–Metal Architectures',
+        url: 'https://doi.org/10.1002/anie.202524655',
+        authors: 'Galymzhan Moldagulov, Kisung Lee, Sanzhar Nurgaliyev et al.', journal: 'Angewandte Chemie International Edition', published: '2026-02-21',
+        description: 'Combines machine learning with rules extracted from crystal structures to predict ligand coordination patterns.' },
+    ],
+  },
+  {
+    topic: 'Metallodrug discovery',
+    works: [
+      { title: 'Overcoming cisplatin resistance with AI-driven metallodrug discovery',
+        url: 'https://chemrxiv.org/doi/full/10.26434/chemrxiv-2025-pp32k/v2', preprint: true,
+        authors: 'Daniil Rusanov et al.', journal: 'ChemRxiv', published: '2026-03',
+        description: 'Uses deep learning to design and experimentally test platinum complexes for cisplatin-resistant cancer models.' },
+      { title: 'Exploring chemical space for iridium(III) complexes: a direct-to-biology (D2B) approach to identifying anticancer and antibacterial agents',
+        url: 'https://doi.org/10.1039/d6sc04917f',
+        authors: 'Timothy Kench, Yiran Wang, Jana Seefeldt et al.', journal: 'Chemical Science', published: '2026-10-21',
+        description: 'Combines library synthesis, biological screening and modeling to explore the activity of Ir(III) complexes.' },
+      { title: 'Combinatorial Synthesis toward the Discovery of Highly Cytotoxic Fe(III) Complexes',
+        url: 'https://doi.org/10.1021/acs.jmedchem.4c01875',
+        authors: 'Felix Niemeier, Lisa-Marie Servos, Zisis Papadopoulos et al.', journal: 'Journal of Medicinal Chemistry', published: '2025-01-23',
+        description: 'Screens a combinatorial library of 495 Fe(III) complexes for cytotoxicity against cancer cells and noncancerous fibroblasts.' },
+    ],
+  },
+  {
+    topic: 'Antibacterial metal complexes',
+    works: [
+      { title: 'Discovery of antibacterial manganese(I) tricarbonyl complexes through combinatorial chemistry',
+        url: 'https://doi.org/10.1039/d3sc05326a',
+        authors: 'Mirco Scaccaglia, Michael P. Birbaumer, Silvana Pinelli et al.', journal: 'Chemical Science', published: '2024-03-13',
+        description: 'Screens a combinatorial library of Mn(I) tricarbonyl complexes for antibacterial activity.' },
+      { title: 'Using Machine Learning to Predict the Antibacterial Activity of Ruthenium Complexes',
+        url: 'https://onlinelibrary.wiley.com/doi/full/10.1002/anie.202317901',
+        authors: 'Markus Orsi, Boon Shing Loh, Cheng Weng et al.', journal: 'Angewandte Chemie International Edition', published: '2024-03-04',
+        description: 'Uses experimental activity data to train and test models for ruthenium complexes.' },
+      { title: 'Machine Learning-Guided Design of Rhenium Tricarbonyl Complexes for Next-Generation Antibiotics',
+        url: 'https://doi.org/10.1021/acsbiomedchemau.5c00125',
+        authors: 'Miroslava Nedyalkova, Gozde Demirci, Youri Cortat et al.', journal: 'ACS Bio & Med Chem Au', published: '2025-10-15',
+        description: 'Combines machine learning with experimental evaluation of the antibacterial activity of rhenium tricarbonyl complexes.' },
+      { title: 'High-throughput triazole-based combinatorial click chemistry for the synthesis and identification of functional metal complexes',
+        url: 'https://www.nature.com/articles/s41467-025-67341-z',
+        authors: 'David R. Husbands, Çağrı Özsan, Athi Welsh et al.', journal: 'Nature Communications', published: '2025-12-23',
+        description: 'Screens a library of triazole-based metal complexes for antimicrobial activity and explores catalytic and photophysical properties.' },
+      { title: 'Unlocking Iridium Chemical Space for Antibiotic Discovery through One-Pot Combinatorial Synthesis in a Direct-to-Biology Approach',
+        url: 'https://doi.org/10.1021/jacsau.6c00813',
+        authors: 'Çağrı Özsan, Athi Welsh, Stefano Zineddu et al.', journal: 'JACS Au', published: '2026-10-26',
+        description: 'Applies direct-to-biology screening to a combinatorial library of iridium complexes.' },
+      { title: 'Combinatorial Synthesis and Direct-to-Biology Antibacterial Evaluation of Ruthenium(II) and Iridium(III) N^O-Schiff-Base Complexes',
+        url: 'https://doi.org/10.1021/acs.jmedchem.6c02512',
+        authors: 'Stefano Zineddu, Athi Welsh, Çağrı Özsan et al.', journal: 'Journal of Medicinal Chemistry', published: '2026-11-26',
+        description: 'Compares antibacterial activity across two libraries of Ru(II) and Ir(III) Schiff-base complexes.' },
+    ],
+  },
+];
+
+function relatedResearchPage() {
+  app.innerHTML = `<div class="page related-research">
+    <div class="sec-head"><h2>Related research</h2></div>
+    ${RELATED_RESEARCH.map(({ topic, works }) => {
+      const newestFirst = [...works].sort((a, b) => b.published.localeCompare(a.published));
+      return `<section class="sec">
+      <h3>${esc(topic)}</h3>
+      <ul>${newestFirst.map(({ title, url, authors, journal, published, description, preprint }) => `<li>
+        <a href="${esc(url)}" target="_blank" rel="noopener">${esc(title)}</a>
+        ${preprint ? '<span class="ms">Preprint</span>' : ''}
+        <p class="research-citation">${esc(authors)} · <cite>${esc(journal)}</cite> · <time datetime="${published}">${published.slice(0, 4)}</time></p>
+        <p>${esc(description)}</p>
+      </li>`).join('')}</ul>
+    </section>`;
+    }).join('')}
+  </div>`;
+  scrollTo(0, 0);
+}
+
 /* ================= compound page ================= */
 function studyData(c) {
   const dark = c.ic50.filter(r => (r[IC50_DARK] ?? r.IC50_Dark_value) != null);
   const light = c.ic50.filter(r => (r[IC50_LIGHT] ?? r.IC50_Light_value) != null);
-  const controls = c.ic50.filter(r => r.role === 'study_control');
   const inVivo = IV.some(k => c[k].length);
   const solubility = c.solubility ?? [];
   const sections = [
-    (dark.length || controls.length) && ['ic', 'Cytotoxicity'],
+    dark.length && ['ic', 'Cytotoxicity'],
     light.length && ['photo', PHOTO_LABEL],
     inVivo && ['iv', 'In vivo'],
     c.logp.length && ['lp', 'Lipophilicity'],
     solubility.length && ['solubility', 'Solubility'],
   ].filter(Boolean);
-  return { c, dark, light, controls, inVivo, logp: c.logp, solubility, sections };
+  return { c, dark, light, inVivo, logp: c.logp, solubility, sections };
 }
 
 function studyNavigation(sections) {
@@ -1374,10 +2040,14 @@ function bindSectionNavigation(container) {
   });
 }
 
+function studyHeading(title, level = 2) {
+  return `<div class="study-heading"><h${level}>${title}</h${level}></div>`;
+}
+
 function solubilitySection(rows) {
   const onPaper = !!rows[0].paperCompound;
   return `<section class="sec" id="solubility">
-    <h2>${sectionIcon('solubility')}Solubility</h2>
+    ${studyHeading(sectionIcon('solubility') + 'Solubility')}
     <div class="dtab record-table">
       <table>
         <thead><tr>${onPaper ? '<th scope="col">Compound</th>' : ''}<th scope="col">Reported value</th><th scope="col">mol/L</th><th scope="col">Medium and conditions</th><th scope="col">Counterion</th><th scope="col">Method</th>${onPaper ? '' : '<th scope="col">Source</th>'}</tr></thead>
@@ -1398,31 +2068,21 @@ function solubilitySection(rows) {
   </section>`;
 }
 
-function studySectionMarkup({ dark, light, controls, inVivo, logp, solubility }) {
+function studySectionMarkup({ dark, light, inVivo, logp, solubility }) {
   return `${dark.length ? cytotoxicitySection('ic', 'Cytotoxicity', 'in the dark', 'var(--accent2)', dark.some(r => r.comparison && ic50Term(r.comparison.value, r.comparison.numeric).value > 0)) : ''}
-  ${controls.length ? `<section class="sec" id="${dark.length ? 'icControlsOnly' : 'ic'}">
-    <h2>${sectionIcon('ic')}${dark.length ? 'Cisplatin controls' : 'Cytotoxicity'}</h2>
-    <p class="sub">Cisplatin controls from MetalCytoToxDB. Rows with the same DOI, cell line, exposure, method, type and result (including reported uncertainty) are grouped. Irradiation conditions for the controls are unspecified.</p>
-    <div class="record-controls" id="controlFilters">
-      <label>Search controls <input type="search" placeholder="Cell line, DOI or source ID"></label>
-      <span role="status"></span>
-      <button type="button" class="copy" data-step="-1">Previous</button>
-      <button type="button" class="copy" data-step="1">Next</button>
-    </div>
-    <div class="dtab" id="controlTable"></div>
-  </section>` : ''}
   ${light.length ? cytotoxicitySection('photo', PHOTO_LABEL, 'under irradiation', '#ffd166') : ''}
   ${inVivo ? ivSection() : ''}
-  ${logp.length ? `<section class="sec" id="lp"><h2>${sectionIcon('lp')}Lipophilicity</h2><p class="sub">${logp.length} experimental measurement${logp.length === 1 ? '' : 's'} from MetalLipoDB. Hover over a point for conditions and source.</p><div id="lpPlot"></div><div class="dtab record-table lp-table" id="lpTab"></div></section>` : ''}
+  ${logp.length ? `<section class="sec" id="lp">${studyHeading(sectionIcon('lp') + 'Lipophilicity')}<p class="sub">${logp.length} experimental measurement${logp.length === 1 ? '' : 's'} from ${datasetPaperLink('MetalLipoDB')}. Hover over a point for conditions and source.</p><div id="lpPlot"></div><div class="dtab record-table lp-table" id="lpTab"></div></section>` : ''}
   ${solubility.length ? solubilitySection(solubility) : ''}`;
 }
 
-function fillStudySections({ c, dark, light, controls, inVivo, logp }, controlId) {
-  if (dark.length) showCytotoxicity(dark, false);
-  if (light.length) showCytotoxicity(light, true);
-  if (controls.length) showCisplatinControls(controls, controlId);
-  if (inVivo) fillIV(c);
-  if (logp.length) showLipophilicity(logp);
+function fillStudySections({ c, dark, light, inVivo, logp, solubility }, scope, meltingPoints) {
+  if (dark.length) showCytotoxicity(dark, false, c.id, scope);
+  if (light.length) showCytotoxicity(light, true, c.id, scope);
+  if (inVivo) fillIV(c, scope);
+  if (logp.length) showLipophilicity(logp, scope, c.id);
+  if (solubility.length) setRecordCSV($('#solubility .dtab'), `${scope}-solubility`, solubility, c.id);
+  if (meltingPoints.length) setRecordCSV($('#mp .dtab'), `${scope}-melting-point`, meltingPoints, c.id);
 }
 
 function ionFormula(formula) {
@@ -1437,7 +2097,7 @@ function ionFormula(formula) {
 
 function meltingPointSection(rows, onPaper = false) {
   return `<section class="sec" id="mp">
-    <h2>${sectionIcon('mp')}Melting Point</h2>
+    ${studyHeading(sectionIcon('mp') + 'Melting Point')}
     <div class="dtab mp-table">
       <table>
         <thead><tr>${onPaper ? '<th scope="col">Compound</th>' : ''}<th scope="col">Temperature, °C</th><th scope="col">Reported event</th><th scope="col">Counterion</th><th scope="col">Source</th></tr></thead>
@@ -1477,7 +2137,7 @@ function clinicalDetails({ fda, drugbank, trials, max_phase, regional_approvals 
   </dd>`;
 }
 
-async function compoundPage(id, controlId) {
+async function compoundPage(id) {
   const s = BY[id];
   if (!s) { app.innerHTML = `<p class="empty">${esc(id)} not found</p>`; return; }
   app.innerHTML = `<p class="empty">Loading ${id}…</p>`;
@@ -1492,7 +2152,7 @@ async function compoundPage(id, controlId) {
   const sections = [...data.sections];
   if (meltingPoints.length) sections.push(['mp', 'Melting Point']);
   sections.push(['lit', 'Literature']);
-  const { dark, light, controls } = data;
+  const { dark, light } = data;
   const catalogReturn = history.state?.catalogReturn;
   const reportedNames = c.names.filter(name => name.toLowerCase() !== c.name?.toLowerCase());
   const heading = c.name ? esc(c.name) : (c.f ? ionFormula(c.f) : '');
@@ -1522,8 +2182,11 @@ async function compoundPage(id, controlId) {
           if (kind === 'ic50') {
             const count = cytoCounts(c).IC50;
             if (!count) return `<span class="pill">${dataIcon(kind)}IC<sub>50</sub></span>`;
-            const target = [...dark, ...controls].some(row => cytoType(row) === 'IC50') ? '#ic' : '#photo';
-            return `<button type="button" class="pill on" data-type="IC50" data-to="${target}">${dataIcon(kind)}IC<sub>50</sub> · ${count}</button>`;
+            const target = dark.some(row => cytoType(row) === 'IC50') ? '#ic'
+              : light.some(row => cytoType(row) === 'IC50') ? '#photo' : '';
+            const label = `${dataIcon(kind)}IC<sub>50</sub> · ${count}`;
+            return target ? `<button type="button" class="pill on" data-type="IC50" data-to="${target}">${label}</button>`
+              : `<span class="pill">${label}</span>`;
           }
           const count = n(kind);
           const text = kind === 'efficacy' ? 'in vivo' : KIND[kind];
@@ -1540,7 +2203,7 @@ async function compoundPage(id, controlId) {
   ${studySectionMarkup(data)}
   ${meltingPoints.length ? meltingPointSection(meltingPoints) : ''}
   <section class="sec" id="lit">
-    <h2>Literature</h2><p class="sub">${paperCount} ${paperCount === 1 ? 'paper reports' : 'papers report'} data for this compound.</p>
+    ${studyHeading('Literature')}<p class="sub">${paperCount} ${paperCount === 1 ? 'paper reports' : 'papers report'} data for this compound.</p>
     ${paperCount > 1 ? `<div class="record-controls"><label>Sort by <select id="literatureSort">
       <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
     </select></label></div>` : ''}
@@ -1554,7 +2217,7 @@ async function compoundPage(id, controlId) {
   };
   bindSectionNavigation(app);
   app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard?.writeText(b.dataset.copy); b.textContent = 'copied'; });
-  fillStudySections(data, controlId);
+  fillStudySections(data, id, meltingPoints);
   showLiterature(c);
 }
 
@@ -1566,6 +2229,10 @@ function showLiterature(c) {
     const html = `<a class="row" href="#/paper/${encodeURIComponent(d)}"><span class="pref">${pRef(d, 3)}</span><span>${kinds.join(' · ')} · ${(IDX.papers[d] || []).length} compounds</span></a>`;
     return { doi: d, year: PM[d]?.y ?? null, html };
   });
+  if (papers.length) {
+    csvButton($('#lit > .study-heading')).onclick = () => downloadCSV(`${c.id}-literature.csv`,
+      PAPER_CSV_FIELDS, papers.map(paper => paperCSVRow(paper.doi)));
+  }
   const render = () => {
     const direction = sort?.value === 'oldest' ? 1 : -1;
     papers.sort((a, b) => Number(a.year == null) - Number(b.year == null) ||
@@ -1576,20 +2243,70 @@ function showLiterature(c) {
   render();
 }
 
+function downloadCSV(filename, headers, rows) {
+  const cell = value => {
+    let text = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
+    // Keep imported text from being evaluated as a spreadsheet formula.
+    if (/^\s*[=+@-]/.test(text) && !Number.isFinite(Number(text))) text = "'" + text;
+    return '"' + text.replaceAll('"', '""') + '"';
+  };
+  const csv = [headers, ...rows].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename.replace(/[^\w.-]+/g, '-');
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const PAPER_CSV_FIELDS = ['DOI', 'Title', 'Authors', 'Journal', 'Year'];
+function paperCSVRow(doi) {
+  const meta = PM[doi];
+  const title = document.createElement('template');
+  title.innerHTML = tHtml(meta?.t ?? '');
+  return [doi, title.content.textContent, meta ? pAu(meta) : '', meta?.j, meta?.y];
+}
+
+function csvButton(controls) {
+  let button = $('.csv-download', controls);
+  if (!button) {
+    button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn csv-download';
+    button.textContent = 'Download CSV';
+    controls.append(button);
+  }
+  return button;
+}
+
+function setRecordCSV(table, filename, records, compoundId) {
+  const section = table.closest('.block, .sec');
+  const button = csvButton($(':scope > .study-heading', section));
+  button.disabled = !records.length;
+  button.onclick = () => {
+    const rows = records.map(({ paperCompound, ...fields }) => ({ OBMD_ID: paperCompound?.id ?? compoundId, ...fields }));
+    const headers = [...new Set(rows.flatMap(Object.keys))];
+    downloadCSV(filename + '.csv', headers, rows.map(row => headers.map(key => row[key])));
+  };
+}
+
 function cytotoxicityTable(container, cols) {
-  let rows = [], sk = null, dir = 1, selected = null, first = 0, last;
-  const draw = () => {
+  let rows = [], sk = null, dir = 1, selected = null;
+  const orderedRows = () => {
     const sortKey = cols.find(([key]) => key === sk)?.[3] ?? sk;
-    const r = sk == null ? rows : rows.slice().sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (x == null) - (y == null) || (x < y ? -dir : x > y ? dir : 0); });
+    return sk == null ? rows : rows.slice().sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (x == null) - (y == null) || (x < y ? -dir : x > y ? dir : 0); });
+  };
+  const draw = () => {
     container.innerHTML = `<table><tr>${cols.map(([k, l]) => `<th data-k="${k}">${l}${sk === k ? (dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr>` +
-      r.slice(first, last).map(x => `<tr data-measurement="${x.rowId}" tabindex="-1"${x.rowId === selected ? ' class="ic-selected"' : ''}>` + cols.map(([k, , num, , render]) => `<td class="${num ? 'num' : ''}">${render ? render(x) : /doi/i.test(k) && x[k] ? doi(x[k]) : esc(num ? fmt(x[k], 3) : x[k] ?? '')}</td>`).join('') + '</tr>').join('') + '</table>';
+      orderedRows().map(x => `<tr data-measurement="${x.rowId}" tabindex="-1"${x.rowId === selected ? ' class="ic-selected"' : ''}>` + cols.map(([k, , num, , render]) => `<td class="${num ? 'num' : ''}">${render ? render(x) : /doi/i.test(k) && x[k] ? doi(x[k]) : esc(num ? fmt(x[k], 3) : x[k] ?? '')}</td>`).join('') + '</tr>').join('') + '</table>';
     container.querySelectorAll('th').forEach(th => th.onclick = () => { dir = sk === th.dataset.k ? -dir : 1; sk = th.dataset.k; draw(); });
   };
   return {
-    replace(next, start = 0, end = next.length) {
+    orderedRows,
+    replace(next) {
       rows = next;
-      first = start;
-      last = end;
       selected = null;
       draw();
       container.scrollTop = 0;
@@ -1604,56 +2321,6 @@ function cytotoxicityTable(container, cols) {
       row.focus({ preventScroll: true });
     },
   };
-}
-
-function showCisplatinControls(controls, controlId) {
-  const filters = $('#controlFilters');
-  const search = $('input', filters);
-  const status = $('[role="status"]', filters);
-  const previous = $('[data-step="-1"]', filters);
-  const next = $('[data-step="1"]', filters);
-  const table = cytotoxicityTable($('#controlTable'), [
-    ['Cell_line', 'Cell line'], ['Time(h)', 'Exposure, h', 1], ['Type', 'Type', false, null, r => esc(cytoLabel(cytoType(r)))],
-    ['IC50', 'Value, µM', false, 'IC50_value'],
-    ['Method', 'Method'], ['DOI', 'DOI'], ['Year', 'Year', 1],
-    ['Measurement_ID', 'Source rows', false, null, row => {
-      const links = row.source_measurements.map(source => source.compound_id
-        ? `<a href="#/c/${encodeURIComponent(source.compound_id)}">${esc(source.id)}</a>` : esc(source.id));
-      return links.length === 1 ? links[0] : `<details><summary>${links.length} source rows</summary>${links.join('<br>')}</details>`;
-    }],
-  ]);
-  const entries = controls.map((r, rowId) => ({
-    row: { ...r, rowId },
-    searchText: [r.Cell_line, r.DOI, cytoType(r), ...r.source_measurements.flatMap(source => [source.id, source.compound_id])]
-      .filter(Boolean).join(' ').toLowerCase(),
-  }));
-  const pageSize = 50;
-  let matches = entries, start = 0;
-  const render = () => {
-    const end = Math.min(start + pageSize, matches.length);
-    status.textContent = matches.length
-      ? `${(start + 1).toLocaleString('en')}–${end.toLocaleString('en')} of ${matches.length.toLocaleString('en')} controls`
-      : 'No matching controls';
-    previous.disabled = start === 0;
-    next.disabled = start + pageSize >= matches.length;
-    table.replace(matches.map(entry => entry.row), start, end);
-  };
-  search.oninput = () => {
-    const query = search.value.trim().toLowerCase();
-    matches = entries.filter(e => e.searchText.includes(query));
-    start = 0;
-    render();
-  };
-  previous.onclick = () => { start -= pageSize; render(); };
-  next.onclick = () => { start += pageSize; render(); };
-  const linked = controlId && entries.find(e => e.row.source_measurements.some(source => source.id === controlId));
-  if (linked) {
-    search.value = controlId;
-    search.oninput();
-    table.reveal(linked.row.rowId);
-  } else {
-    render();
-  }
 }
 
 /* strip chart, log or linear x */
@@ -1735,8 +2402,8 @@ function strip(svg, groups, { log = true, unit = '', W = 1000, left = 170, domai
   });
 }
 function cytotoxicitySection(id, title, condition, color, reference = false) {
-  return `<section class="sec" id="${id}"><h2>${sectionIcon(id)}${title}</h2>
-    <p class="sub"><span data-cyto-type>IC₅₀</span> ${condition} by cell line, on a log scale. From MetalCytoToxDB.</p>
+  return `<section class="sec" id="${id}">${studyHeading(sectionIcon(id) + title)}
+    <p class="sub"><span data-cyto-type>IC₅₀</span> ${condition} by cell line, on a log scale. From ${datasetPaperLink('MetalCytoToxDB')}.</p>
     <div class="record-controls" id="${id}Controls"></div>
     <div class="lgd" id="${id}Legend"><span><i style="background:${color}"></i>${condition}</span>${reference ? '<span><i style="background:var(--muted)"></i>cisplatin, same paper</span>' : ''}</div>
     <div class="ic-chart"><svg class="strip" id="${id}Strip"></svg></div><div class="dtab" id="${id}Tab"></div>
@@ -1769,7 +2436,7 @@ function phototoxicityIndex(row) {
   return { pi: relation + Number(value.toPrecision(4)), piSort: value };
 }
 
-function showCytotoxicity(rows, photo) {
+function showCytotoxicity(rows, photo, compoundId, scope) {
   const id = photo ? 'photo' : 'ic';
   const raw = photo ? IC50_LIGHT : IC50_DARK;
   const numeric = photo ? 'IC50_Light_value' : 'IC50_Dark_value';
@@ -1848,23 +2515,40 @@ function showCytotoxicity(rows, photo) {
   const originalLegend = legend.innerHTML;
   const times = [...new Set(entries.map(e => e.exposure))].sort((a, b) => Number(!a) - Number(!b) || a.localeCompare(b, 'en', { numeric: true }));
   const types = [...new Set(entries.map(e => e.type))].sort((a, b) => Number(b === 'IC50') - Number(a === 'IC50') || a.localeCompare(b));
-  if (times.length > 1 || canCompare || types.length > 1) {
+  const lines = compoundId ? [...new Set(entries.map(e => e.line))].sort((a, b) => String(a).localeCompare(String(b), 'en', { numeric: true })) : [];
+  if (times.length > 1 || canCompare || types.length > 1 || lines.length > 1) {
     controls.innerHTML = (types.length > 1 ? `<label>Type <select data-ic-type>
       ${types.map(type => `<option value="${esc(type)}">${esc(cytoLabel(type))}</option>`).join('')}
+    </select></label>` : '') + (lines.length > 1 ? `<label>Cell line <select data-ic-line><option value="">All cell lines</option>
+      ${lines.map((line, i) => `<option value="${i}">${line === '?' ? 'Not reported' : esc(line)}</option>`).join('')}
     </select></label>` : '') + (times.length > 1 ? `<label>Exposure time <select data-ic-exposure><option value="">All exposure times</option>
       ${times.map((time, i) => `<option value="${i}">${time ? esc(time) + ' h' : 'Not reported'}</option>`).join('')}
     </select></label>` : '') + (canCompare ? `<label>View <select data-ic-view>
       <option value="paired" selected>Dark vs Light</option><option value="light">Light only</option>
     </select></label>` : '') + '<span role="status"></span>';
   }
+  const download = csvButton($(`#${id} > .study-heading`));
+  download.onclick = () => downloadCSV(`${scope}-${photo ? 'photocytotoxicity' : 'cytotoxicity'}.csv`, [
+      'OBMD_ID', 'Measurement_ID', 'Name_in_article', 'Cell_line', 'Exposure_h', 'Type',
+      'Reported_value', 'Numeric_value', 'Unit', 'Counterion', 'Method', 'Notes', 'DOI', 'Year',
+      ...(photo ? ['Dark_reported_value', 'Phototoxicity_index', ...conditions.map(([key]) => key)]
+        : ['Cisplatin_OBMD_ID', 'Cisplatin_reported_value']),
+    ], measurements.orderedRows().map(row => [
+      row.paperCompound?.id ?? compoundId, row.Measurement_ID, row.Abbreviation_in_the_article, row.Cell_line, row['Time(h)'], cytoType(row),
+      row[raw], row[numeric], 'µM', row.Counterion, row.Method, row.Notes, row.DOI, row.Year,
+      ...(photo ? [row[IC50_DARK] ?? row.IC50_Dark_value, row.pi === '–' ? null : row.pi, ...conditions.map(([key]) => row[key])]
+        : [row.comparison?.compound_id, row.comparison?.value]),
+    ]));
 
   const render = () => {
     hideTip();
     const selection = $('select[data-ic-exposure]', controls)?.value;
+    const line = $('select[data-ic-line]', controls)?.value;
     const paired = $('select[data-ic-view]', controls)?.value === 'paired';
     const type = $('select[data-ic-type]', controls)?.value || types[0];
     const typeEntries = entries.filter(e => e.type === type);
-    const visible = selection ? typeEntries.filter(e => e.exposure === times[Number(selection)]) : typeEntries;
+    const visible = typeEntries.filter(e => (!selection || e.exposure === times[Number(selection)]) &&
+      (!line || e.line === lines[Number(line)]));
     $(`#${id} [data-cyto-type]`).textContent = cytoLabel(type);
     const by = new Map();
     for (const entry of visible) {
@@ -1878,6 +2562,7 @@ function showCytotoxicity(rows, photo) {
     }).filter(group => !paired || group.lanes.length);
     const total = $('[role="status"]', controls);
     if (total) total.textContent = `${visible.length} of ${typeEntries.length} measurements`;
+    download.disabled = !visible.length;
     measurements.replace(visible.map(e => e.measurement));
     svg.parentElement.classList.toggle('is-paired', paired);
     if (photo) {
@@ -1957,7 +2642,7 @@ function revealRecordDetails(details, block) {
   body.focus({ preventScroll: true });
 }
 
-function showLipophilicity(records) {
+function showLipophilicity(records, scope, compoundId) {
   const rows = records.map((r, i) => ({ r, i }));
   const plot = $('#lpPlot'), table = $('#lpTab');
   const expanded = new Set();
@@ -1970,6 +2655,7 @@ function showLipophilicity(records) {
       const x = a.r[sort], y = b.r[sort];
       return (x == null) - (y == null) || (x < y ? -direction : x > y ? direction : 0);
     }) : rows;
+    setRecordCSV(table, `${scope}-lipophilicity`, ordered.map(({ r }) => r), compoundId);
     table.innerHTML = `<table aria-label="Lipophilicity measurements"><thead><tr>
       ${columns.map(([key, title]) => `<th scope="col"${sort === key ? ` aria-sort="${direction > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-lp-sort="${key}">${title}${sort === key ? (direction > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}
       <th scope="col">Method</th>
@@ -2036,11 +2722,11 @@ function showLipophilicity(records) {
 
 /* ================= in vivo block (from the in vivo prototype) ================= */
 const ivSection = () => `<section class="sec" id="iv"><h2>${sectionIcon('iv')}In vivo</h2><p class="sub">Efficacy, toxicity, organ effects, biodistribution, pharmacokinetics and survival in animal models.</p>
-  <div class="block" id="bEff"><h4>${dataIcon('efficacy')}Tumour growth inhibition</h4>
+  <div class="block" id="bEff">${studyHeading(dataIcon('efficacy') + 'Tumour growth inhibition', 4)}
     <div class="record-controls" id="effControls"></div>
     <div class="dtab record-table study-table" id="effTable"></div>
   </div>
-  <div class="block" id="bBio"><h4>${dataIcon('biodist')}Biodistribution</h4>
+  <div class="block" id="bBio">${studyHeading(dataIcon('biodist') + 'Biodistribution', 4)}
     <div class="record-controls" id="bioControls"><label for="bioSel">Experiment <select id="bioSel"></select></label></div>
     <dl class="study-facts bio-context" id="bioContext"></dl>
     <div class="anatomy-layout">
@@ -2048,19 +2734,19 @@ const ivSection = () => `<section class="sec" id="iv"><h2>${sectionIcon('iv')}In
         <svg viewBox="0 65 600 245" class="xray" id="bioMouse" role="group" aria-label="Biodistribution by organ"></svg>
         <div class="legend" id="bioLegend"></div>
       </div>
-      <div class="dtab bio-table" id="bioTable"></div>
+      <div class="anatomy-records"><div class="dtab bio-table" id="bioTable"></div></div>
     </div>
   </div>
-  <div class="block" id="bOrg"><h4>${dataIcon('organs')}Organ toxicity</h4>
+  <div class="block" id="bOrg">${studyHeading(dataIcon('organs') + 'Organ toxicity', 4)}
     <div class="anatomy-layout">
       <svg viewBox="0 65 600 245" class="xray" id="cOrgMouse"></svg>
-      <div class="ptab" id="orgTable"></div>
+      <div class="anatomy-records"><div class="ptab" id="orgTable"></div></div>
     </div>
   </div>
-  <div class="block" id="bSafety"><h4>${dataIcon('biomarkers')}Safety biomarkers</h4><div class="dtab record-table study-table" id="biomarkerTable"></div></div>
-  <div class="block" id="bTox"><h4>${dataIcon('toxicity')}Acute toxicity</h4><div class="dtab record-table study-table" id="toxTable"></div></div>
-  <div class="block" id="bPK"><h4>${dataIcon('pk')}Pharmacokinetics</h4><div class="dtab record-table study-table" id="pkTable"></div></div>
-  <div class="block" id="bSurv"><h4>${dataIcon('survival')}Survival</h4>
+  <div class="block" id="bSafety">${studyHeading(dataIcon('biomarkers') + 'Safety biomarkers', 4)}<div class="dtab record-table study-table" id="biomarkerTable"></div></div>
+  <div class="block" id="bTox">${studyHeading(dataIcon('toxicity') + 'Acute toxicity', 4)}<div class="dtab record-table study-table" id="toxTable"></div></div>
+  <div class="block" id="bPK">${studyHeading(dataIcon('pk') + 'Pharmacokinetics', 4)}<div class="dtab record-table study-table" id="pkTable"></div></div>
+  <div class="block" id="bSurv">${studyHeading(dataIcon('survival') + 'Survival', 4)}
     <div class="record-controls" id="survControls"></div>
     <div class="dtab record-table study-table" id="survTable"></div>
   </div>
@@ -2099,8 +2785,9 @@ const ramp = t => { const st = [[44, 51, 96], [124, 108, 255], [34, 211, 197], [
 const paint = (node, col, isStroke) => isStroke ? node.style.stroke = col : node.style.fill = col;
 const organKey = o => { o = String(o).trim().toLowerCase(); return ALIAS[o] || o; };
 
-function fillIV(c) {
-  showEff(c); showBio(c); showOrgans(c); showBiomarkers(c); showTox(c); showPK(c); showSurv(c);
+function fillIV(c, scope) {
+  showEff(c, scope); showBio(c, scope); showOrgans(c, scope); showBiomarkers(c, scope);
+  showTox(c, scope); showPK(c, scope); showSurv(c, scope);
 }
 
 const hasTumourVolume = value => Number.isFinite(value) && value >= 0;
@@ -2125,7 +2812,7 @@ function tumourVolumeComparison(e) {
   </div>`;
 }
 
-function showEff(c) {
+function showEff(c, scope) {
   $('#bEff').hidden = !c.efficacy.length;
   if (!c.efficacy.length) return;
   const controls = $('#effControls'), table = $('#effTable');
@@ -2160,6 +2847,7 @@ function showEff(c) {
   const render = () => {
     const selects = [...controls.querySelectorAll('select')];
     const visible = entries.filter(entry => selects.every(s => !s.value || entry[s.dataset.filter] === s.value));
+    setRecordCSV(table, `${scope}-tumour-growth-inhibition`, visible.map(({ e }) => e), c.id);
     const status = $('[role="status"]', controls);
     if (status) status.textContent = `${visible.length} of ${entries.length} experiments`;
     table.scrollTop = 0;
@@ -2211,7 +2899,7 @@ function bioScaleKey(b) {
     b.Cell_line_inoculated, b.Time_after_last_dose_h != null ? 'after-dose' : 'study-day', context]);
 }
 
-function showBio(c) {
+function showBio(c, scope) {
   const sets = c.biodist;
   $('#bBio').hidden = !sets.length;
   if (!sets.length) return;
@@ -2229,11 +2917,12 @@ function showBio(c) {
     scale.count++;
     return scale;
   });
-  select.onchange = () => drawBio(sets[select.value], scales[select.value]);
-  drawBio(sets[0], scales[0]);
+  const render = () => drawBio(sets[select.value], scales[select.value], scope, c.id);
+  select.onchange = render;
+  render();
 }
 
-function drawBio(b, scale) {
+function drawBio(b, scale, scope, compoundId) {
   hideTip();
   const table = $('#bioTable'), unit = bioUnit(b), context = b.context ?? {};
   const dose = [
@@ -2261,6 +2950,9 @@ function drawBio(b, scale) {
     }
     return sample;
   });
+  const { tissues, context: experimentContext, ...experiment } = b;
+  setRecordCSV(table, `${scope}-biodistribution`, samples.map(({ tissue, value }) =>
+    ({ ...experiment, ...experimentContext, Tissue: tissue, Value: value })), compoundId);
   table.innerHTML = `<table aria-label="Biodistribution measurements">
     <thead><tr><th scope="col">Tissue / sample</th><th scope="col">Value${unit ? ` <small>${esc(unit)}</small>` : ''}</th></tr></thead>
     <tbody>${samples.map(({ tissue, value, organ }) => `<tr${organ ? ` data-bio-organ="${organ}"` : ''}>
@@ -2321,7 +3013,7 @@ function drawBio(b, scale) {
     if (scroll && selected) $('.bio-selected', table)?.scrollIntoView({ block: 'nearest' });
   }
 }
-function showOrgans(c) {
+function showOrgans(c, scope) {
   const rows = c.organs; $('#bOrg').hidden = !rows.length; if (!rows.length) return;
   const showCompound = rows.some(r => r.paperCompound);
   const by = {};
@@ -2336,6 +3028,7 @@ function showOrgans(c) {
   function table(o) {
     Object.entries(nodes).forEach(([k, n]) => n.classList.toggle('sel', k === o));
     const rs = o ? by[o] || [] : rows;
+    setRecordCSV($('#orgTable'), `${scope}-organ-effects`, rs, c.id);
     $('#orgTable').innerHTML = `<table><tr>${showCompound ? '<th>Compound</th>' : ''}<th>Organ</th><th>Parameter</th><th>Dose / route</th><th>Outcome</th><th>DOI</th></tr>` +
       rs.map(r => `<tr>${showCompound ? `<td>${studyNameCell(r)}</td>` : ''}<td>${esc(r.Organ)}</td><td>${esc(r.Parameter ?? r.Method ?? '–')}${organStudyNotes(r)}</td><td>${esc(studyDose(r))}${r.Treatment_arm ? `<small>${esc(r.Treatment_arm)}</small>` : ''}</td><td class="o-${esc(r.Outcome)}">${esc(r.Outcome?.replaceAll('_', ' ') ?? '–')}</td><td>${r.DOI ? doi(r.DOI) : '–'}</td></tr>`).join('') + '</table>';
   }
@@ -2351,11 +3044,12 @@ function studyDose(row) {
   return [dose, row.Route].filter(Boolean).join(' · ') || '–';
 }
 
-function showBiomarkers(c) {
+function showBiomarkers(c, scope) {
   const rows = c.biomarkers ?? [];
   $('#bSafety').hidden = !rows.length;
   if (!rows.length) return;
   const table = $('#biomarkerTable');
+  setRecordCSV(table, `${scope}-safety-biomarkers`, rows, c.id);
   const showOutcome = rows.some(row => row.Outcome);
   const headers = ['Biomarker', 'Sample / organ', 'Treatment', 'Treated', 'Control', 'Unit', 'Dose / route', 'Day', ...(showOutcome ? ['Outcome'] : []), 'DOI'];
   table.innerHTML = `<table aria-label="Safety biomarkers measurements"><thead><tr>
@@ -2403,9 +3097,10 @@ function renderStudyTable(table, name, headings, records) {
   };
 }
 
-function showTox(c) {
+function showTox(c, scope) {
   $('#bTox').hidden = !c.toxicity.length;
   if (!c.toxicity.length) return;
+  setRecordCSV($('#toxTable'), `${scope}-acute-toxicity`, c.toxicity, c.id);
   const fields = [
     ['doses_tested_mg_kg', 'Doses tested (mg/kg)'], ['Observation_period_days', 'Observation (days)'],
     ['survival_pct', 'Survival (%)'], ['max_weight_loss_pct', 'Maximum weight loss (%)'],
@@ -2429,9 +3124,10 @@ function showTox(c) {
     [`${LD50}, mg/kg`, 'MTD, mg/kg', 'Label in article', 'Animals', 'Route', 'Dosing', 'Source'], records);
 }
 
-function showPK(c) {
+function showPK(c, scope) {
   $('#bPK').hidden = !c.pk.length;
   if (!c.pk.length) return;
+  setRecordCSV($('#pkTable'), `${scope}-pharmacokinetics`, c.pk, c.id);
   const endpoints = [
     ['t_half_h', 't½', 'h'], ['Tmax_h', 'T<sub>max</sub>', 'h'], ['Cmax_ug_mL', 'C<sub>max</sub>', 'µg/mL'],
     ['AUC_0_t_ug_h_mL', 'Interval AUC', 'µg·h/mL'], ['AUC_0_inf_ug_h_mL', 'AUC<sub>0–∞</sub>', 'µg·h/mL'],
@@ -2515,7 +3211,7 @@ function survivalResults(row) {
   return results;
 }
 
-function showSurv(c) {
+function showSurv(c, scope) {
   const block = $('#bSurv'), controls = $('#survControls'), table = $('#survTable');
   block.hidden = !c.survival.length;
   if (block.hidden) return;
@@ -2537,6 +3233,7 @@ function showSurv(c) {
     const model = $('#survModel', controls).value, kind = $('#survResult', controls).value;
     const visible = entries.filter(entry => (!model || model === entry.model) &&
       (!kind || entry.results.some(result => result.kind === kind)));
+    setRecordCSV(table, `${scope}-survival`, visible.map(({ row }) => row), c.id);
     $('[role="status"]', controls).textContent = `${visible.length} of ${entries.length} records`;
     table.scrollTop = 0;
     if (!visible.length) {
