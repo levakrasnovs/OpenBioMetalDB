@@ -47,7 +47,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=79`);
+  const response = await fetch(`c/${id}.json?v=d0ce4641215f`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -81,6 +81,301 @@ document.addEventListener('keydown', event => {
 });
 addEventListener('hashchange', closeMenu);
 matchMedia('(max-width: 900px)').addEventListener('change', closeMenu);
+
+const localOrcid = ['127.0.0.1', 'localhost'].includes(location.hostname);
+const loginButton = $('#login');
+const account = $('#account');
+let orcidProfile = localOrcid ? undefined : null;
+
+function renderOrcidProfile(profile) {
+  orcidProfile = profile;
+  account.hidden = !profile;
+  loginButton.hidden = !localOrcid || Boolean(profile);
+  if (profile) $('#account-label').textContent = profile.name || 'My account';
+  if (location.hash === '#/account') accountPage();
+  showSearchAlertAccount(profile);
+}
+
+function accountPage() {
+  scrollTo(0, 0);
+  if (!orcidProfile) {
+    app.innerHTML = `<section class="page account-page"><h1>My account</h1>
+      ${orcidProfile === undefined ? '<p role="status">Loading…</p>'
+        : localOrcid ? '<button class="btn" type="button" id="account-login">Login with ORCID</button>'
+        : '<p>ORCID sign-in is available on the local catalog.</p>'}
+    </section>`;
+    if ($('#account-login')) $('#account-login').onclick = loginWithOrcid;
+    return;
+  }
+  app.replaceChildren($('#account-page-template').content.cloneNode(true));
+  $('#account-name').textContent = orcidProfile.name || 'ORCID account';
+  const orcidLink = $('#account-orcid');
+  orcidLink.querySelector('span').textContent = orcidProfile.orcid;
+  orcidLink.href = `https://sandbox.orcid.org/${encodeURIComponent(orcidProfile.orcid)}`;
+  $('#account-logout').onclick = logoutOrcid;
+  setupDisplayName();
+
+  const form = $('#account-affiliation');
+  const edit = $('#account-edit-affiliation');
+  const controls = $('#account-affiliation-controls');
+  const query = $('#account-ror-query');
+  const results = $('#account-ror-results');
+  const status = $('#account-ror-status');
+  const name = $('#account-ror-name');
+  const link = $('#account-ror-link');
+  const source = $('#account-ror-source');
+  const reset = $('#account-ror-remove');
+
+  function showAffiliationEditor(open) {
+    form.hidden = !open;
+    edit.setAttribute('aria-expanded', String(open));
+    edit.textContent = open ? 'Cancel' : 'Edit affiliation';
+    if (open) query.focus();
+    else edit.focus();
+  }
+
+  edit.onclick = () => {
+    status.textContent = '';
+    showAffiliationEditor(form.hidden);
+  };
+
+  function renderAffiliation(affiliation) {
+    name.hidden = Boolean(affiliation?.id);
+    name.textContent = affiliation?.name || 'No affiliation added';
+    link.hidden = !affiliation?.id;
+    link.textContent = affiliation?.name || '';
+    if (affiliation?.id) link.href = `https://ror.org/${encodeURIComponent(affiliation.id)}`;
+    else link.removeAttribute('href');
+    source.textContent = affiliation
+      ? [affiliation.location, affiliation.source === 'orcid' ? 'From ORCID' : 'Selected from ROR'].filter(Boolean).join(' · ')
+      : '';
+    reset.hidden = affiliation?.source !== 'ror' || affiliation.has_orcid_affiliation;
+  }
+
+  async function affiliationRequest(url, options, apply) {
+    controls.disabled = true;
+    try {
+      const response = await fetch(url, options);
+      if (response.status === 401) {
+        renderOrcidProfile(null);
+        return;
+      }
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not load the affiliation.');
+      apply(data);
+    } catch (error) {
+      status.textContent = error.message || 'Could not load the affiliation.';
+    } finally {
+      controls.disabled = false;
+    }
+  }
+
+  function saveAffiliation(id) {
+    status.textContent = '';
+    return affiliationRequest('/api/orcid/affiliation', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ror: id })
+    }, ({ affiliation }) => {
+      if (orcidProfile) orcidProfile.affiliation = affiliation;
+      renderAffiliation(affiliation);
+      results.replaceChildren();
+      results.hidden = true;
+      query.value = '';
+      if (!form.hidden) showAffiliationEditor(false);
+      status.textContent = id ? 'Affiliation saved.' : affiliation ? 'ORCID affiliation restored.' : 'Affiliation removed.';
+    });
+  }
+
+  reset.onclick = () => saveAffiliation(null);
+  form.onsubmit = event => {
+    event.preventDefault();
+    results.replaceChildren();
+    results.hidden = true;
+    status.textContent = 'Searching ROR…';
+    affiliationRequest('/api/orcid/ror?' + new URLSearchParams({ q: query.value.trim() }), {}, ({ organizations }) => {
+      for (const organization of organizations) {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn ghost';
+        button.textContent = organization.name;
+        if (organization.location) {
+          const locationLabel = document.createElement('small');
+          locationLabel.textContent = organization.location;
+          button.append(locationLabel);
+        }
+        button.onclick = () => saveAffiliation(organization.id);
+        item.append(button);
+        results.append(item);
+      }
+      results.hidden = !organizations.length;
+      status.textContent = organizations.length ? 'Select an organization.' : 'No organizations found.';
+    });
+  };
+  renderAffiliation(orcidProfile.affiliation);
+  setupDownloadHistory();
+  renderSavedSearches();
+}
+
+function setupDisplayName() {
+  const form = $('#account-name-form');
+  const edit = $('#account-edit-name');
+  const input = $('#account-display-name');
+  const save = $('#account-save-name');
+  const cancel = $('#account-cancel-name');
+  const status = $('#account-name-status');
+
+  function showEditor(open) {
+    form.hidden = !open;
+    edit.setAttribute('aria-expanded', String(open));
+    if (open) {
+      input.value = orcidProfile.name || '';
+      input.focus();
+    } else edit.focus();
+  }
+
+  async function saveName(value) {
+    save.disabled = cancel.disabled = edit.disabled = input.disabled = true;
+    status.textContent = '';
+    try {
+      const response = await fetch('/api/orcid/display-name', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: value })
+      });
+      if (!form.isConnected) return;
+      if (response.status === 401) {
+        renderOrcidProfile(null);
+        return;
+      }
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save your name.');
+      Object.assign(orcidProfile, data);
+      $('#account-name').textContent = data.name || 'ORCID account';
+      $('#account-label').textContent = data.name || 'My account';
+      status.textContent = 'Display name saved.';
+      edit.disabled = false;
+      showEditor(false);
+    } catch (error) {
+      status.textContent = error.message || 'Could not save your name.';
+    } finally {
+      save.disabled = cancel.disabled = edit.disabled = input.disabled = false;
+    }
+  }
+
+  edit.onclick = () => {
+    status.textContent = '';
+    showEditor(form.hidden);
+  };
+  cancel.onclick = () => {
+    status.textContent = '';
+    showEditor(false);
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    saveName(input.value);
+  };
+}
+
+function setupDownloadHistory() {
+  const list = $('#account-downloads');
+  const status = $('#account-download-status');
+  const more = $('#account-download-more');
+  const dateFormat = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+  });
+  let page = 0;
+  let before = '';
+
+  async function load() {
+    more.disabled = true;
+    status.textContent = 'Loading downloads…';
+    try {
+      const params = new URLSearchParams({ page, before });
+      const response = await fetch('/api/orcid/downloads?' + params, { cache: 'no-store' });
+      if (!list.isConnected) return;
+      if (response.status === 401) {
+        renderOrcidProfile(null);
+        return;
+      }
+      if (!response.ok) throw new Error('Could not load downloads.');
+      const data = await response.json();
+      const entries = document.createDocumentFragment();
+      for (const download of data.downloads) {
+        const row = document.createElement('li');
+        const filename = document.createElement('span');
+        filename.textContent = download.filename;
+        const time = document.createElement('time');
+        time.dateTime = download.exported_at;
+        time.textContent = dateFormat.format(new Date(download.exported_at));
+        row.append(filename, time);
+        entries.append(row);
+      }
+      list.append(entries);
+      before = data.before;
+      page = data.next_page;
+      list.hidden = !list.childElementCount;
+      status.textContent = list.hidden ? 'No CSV downloads yet.' : '';
+      more.textContent = 'Load more';
+      more.hidden = page === null;
+    } catch {
+      status.textContent = 'Could not load downloads.';
+      more.textContent = 'Retry';
+      more.hidden = false;
+    } finally {
+      more.disabled = false;
+    }
+  }
+
+  more.onclick = load;
+  load();
+}
+
+async function getOrcidStatus() {
+  const response = await fetch('/api/orcid/status', { cache: 'no-store' });
+  if (!response.ok) throw new Error('ORCID unavailable');
+  return response.json();
+}
+
+if (localOrcid) {
+  const refreshProfile = () => getOrcidStatus()
+    .then(({ profile }) => renderOrcidProfile(profile)).catch(() => renderOrcidProfile(null));
+  refreshProfile();
+  addEventListener('pageshow', event => { if (event.persisted) refreshProfile(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshSearchAlerts(); });
+  setInterval(() => { if (!document.hidden) refreshSearchAlerts(); }, 60000);
+}
+
+loginButton.onclick = loginWithOrcid;
+
+async function loginWithOrcid(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    if (!(await getOrcidStatus()).enabled) throw new Error('ORCID unavailable');
+    startOrcidLogin();
+  } catch {
+    window.alert('ORCID Sandbox is not configured on this local server.');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function logoutOrcid(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await fetch('/auth/orcid/logout', { method: 'POST' });
+    if (!response.ok || (await response.json()).profile) throw new Error('Logout failed');
+    renderOrcidProfile(null);
+    ($('#account-login') || loginButton).focus();
+  } catch {
+    window.alert('Could not log out. Please try again.');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function startOrcidLogin() {
+  location.assign('/auth/orcid/login?' + new URLSearchParams({ route: location.hash || '#/' }));
+}
 
 const LD50 = 'LD₅₀';
 const KIND = { efficacy: 'TGI', toxicity: `${LD50}/MTD`, pk: 'PK', survival: 'Survival', organs: 'Organs', biodist: 'Biodist', ic50: 'IC50', logp: 'logP', biomarkers: 'Biomarkers', solubility: 'Solubility' };
@@ -139,16 +434,20 @@ function card(c, o = {}) {
   return `<a class="card" href="#/c/${c.id}">${img(c.id, label(c))}<div class="meta">
     <div class="oid">${c.id} · ${esc(c.m)}</div>
     ${c.name || c.f ? `<div class="nm" title="${esc(c.name || c.f)}">${c.name ? esc(c.name) : ionFormula(c.f)}</div>` : ''}
+    ${o.alert ? `<div class="catalog-new-data"><strong>${alertQuantity(measurementCount(o.alert), 'new measurement')}</strong>
+      <small>${Object.entries(o.alert.kinds).map(([kind, count]) => `${count} ${kind === 'ic50' ? 'cytotoxicity' : esc(FILTER_KIND[kind] || kind)}`).join(' · ')}${o.alert.new ? ' · New complex' : ''}</small>
+      ${(o.alert.cytotoxicity || []).map(([type, sign, value, line, hours]) =>
+        `<small>${esc(cytoLabel(type))} ${esc(sign)}${icMatchNumber.format(value)} µM · ${esc(line)}${hours == null ? '' : ` · ${esc(hours)} h`}</small>`).join('')}</div>` : ''}
     ${o.icMatch ?? ''}
     <div class="mini-stats">${s.join('')}<span class="ms">${c.p}${o.icMatch ? ' total' : ''} paper${c.p === 1 ? '' : 's'}</span></div></div></a>`;
 }
 
 /* ---------- routing ---------- */
-const canonicalPaperDoi = doi => {
+const canonicalPaperDoi = (doi, index = IDX) => {
   const key = doi.trim().toLowerCase();
-  return IDX.paper_aliases?.[key] ?? key;
+  return index.paper_aliases?.[key] ?? key;
 };
-function paperDoiForQuery(query) {
+function paperDoiForQuery(query, index = IDX) {
   let value = query.trim().replace(/^doi:\s*/i, '');
   const resolver = /^(?:https?:\/\/)?(?:dx\.)?doi\.org\//i;
   if (resolver.test(value)) {
@@ -156,14 +455,15 @@ function paperDoiForQuery(query) {
     catch { return ''; }
   }
   if (!value.startsWith('10.')) return '';
-  const key = canonicalPaperDoi(value);
-  return Object.hasOwn(IDX.papers, key) ? key : '';
+  const key = canonicalPaperDoi(value, index);
+  return Object.hasOwn(index.papers, key) ? key : '';
 }
 const followsLink = event => !event.defaultPrevented && event.button === 0 &&
   !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 async function route() {
   hideTip();
-  if (!IDX) { IDX = await fetch('index.json?v=84').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=9').then(r => r.json()).catch(() => ({})); }
+  if (location.hash === '#/account') return accountPage();
+  if (!IDX) { IDX = await fetch('index.json?v=d0ce4641215f').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=b17605891e65').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -178,6 +478,7 @@ async function route() {
   }
   if (path === '/compounds') return catalog(q);
   if (path === '/data') return dataPage();
+  if (path === '/account') return accountPage();
   if (path === '/related-research') return relatedResearchPage();
   scrollTo(0, 0); home();
 }
@@ -190,6 +491,8 @@ const counter = (b, target) => { const t0 = performance.now(); const step = t =>
 function home() {
   const S = IDX.stats, C = IDX.compounds;
   const iv = C.filter(hasIV).length, ic = C.filter(c => c.k.ic50).length, lp = C.filter(c => c.k.logp).length;
+  const recentPapers = Object.keys(IDX.papers).filter(doi => paperDate(PM[doi]))
+    .sort(comparePaperDates).slice(0, 5);
   app.innerHTML = `
   <section class="hero">
     <div class="hero-text">
@@ -217,6 +520,13 @@ function home() {
       <p>Ranked by publication count among complexes covered by all three datasets.</p></div>
     <div class="grid" id="feat"></div>
   </section>
+  ${recentPapers.length ? `<section class="panel home-papers" aria-labelledby="latest-papers">
+    <div class="home-papers-heading">
+      <h2 id="latest-papers">Latest papers</h2>
+      <a class="btn ghost" href="#/compounds?view=papers">View all papers</a>
+    </div>
+    <div class="catalog-paper-results">${recentPapers.map(doi => paperResultRow(doi, IDX.papers[doi].length)).join('')}</div>
+  </section>` : ''}
   <section class="panel">
     <div class="sec-head"><h2>Three datasets, one registry</h2>
       <p>Each unique complex ion gets a permanent OBMD ID. Salts are forms of the same compound.</p></div>
@@ -262,7 +572,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=22').then(r => r.json());
+    LIG = await fetch('ligands.json?v=e6cb3189f897').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -284,7 +594,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=9').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=36b8f5374157').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -292,7 +602,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=8').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=7bc5aabfe628').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -509,6 +819,7 @@ const PUBLICATION_PERIODS = [
 const publicationYear = value => /^[1-9]\d{3}$/.test(String(value)) ? Number(value) : null;
 const paperDate = meta => meta?.d || String(publicationYear(meta?.y) ?? '');
 const paperDateOrder = meta => Number(paperDate(meta).replaceAll('-', '').padEnd(8, '0'));
+const comparePaperDates = (a, b) => paperDateOrder(PM[b]) - paperDateOrder(PM[a]) || a.localeCompare(b);
 const fullPaperDate = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
 });
@@ -520,6 +831,19 @@ function formatPaperDate(meta) {
   if (date.length <= 4) return date;
   const formatter = date.length === 7 ? monthPaperDate : fullPaperDate;
   return formatter.format(new Date(date));
+}
+function paperResultRow(doi, count, matching = false) {
+  const meta = PM[doi];
+  const citation = [meta && pAu(meta, 3), meta?.j, formatPaperDate(meta)].filter(Boolean).join(' · ');
+  const compounds = matching ? 'matching complex' : 'compound';
+  return `<a class="catalog-paper-row" href="#/paper/${encodeURIComponent(doi)}">
+    <strong>${tHtml(meta?.t || doi)}</strong>
+    ${citation ? `<small>${esc(citation)}</small>` : ''}
+    <div class="catalog-paper-summary">
+      <span class="catalog-paper-count">${formatCount.format(count)} ${compounds}${count === 1 ? '' : 's'}</span>
+      ${paperDataBadges(doi)}
+    </div>
+  </a>`;
 }
 const NO_RANGE_DATA = ['no-data', 'No data'];
 const rangeOption = (value, ranges) => value === NO_RANGE_DATA[0] ? NO_RANGE_DATA : ranges.find(([id]) => id === value);
@@ -560,8 +884,8 @@ function catalogICMatch(measurements, lineNames) {
     ${context.length ? `<span>${esc(context.join(' · '))}</span>` : ''}
     <small>${counts.join(' · ')}</small></div>`;
 }
-function catalog(q) {
-  const C = IDX.compounds, LN = IDX.lines, ORG = IDX.organ;
+function catalogContext(q, index, metadata) {
+  const C = index.compounds, LN = index.lines, ORG = index.organ;
   const requestedMode = q.get('mode');
   const requestedThreshold = Number(q.get('thr'));
   const CS = {
@@ -571,15 +895,12 @@ function catalog(q) {
     res: null,
   };
   if (hasDativeBonds(CS.smi) && !isComplexMode(CS.mode)) CS.mode = 'complex';
-  if (cachedStructureSearch?.smi === CS.smi && cachedStructureSearch.mode === CS.mode && cachedStructureSearch.thr === CS.thr) {
-    CS.res = cachedStructureSearch.res;
-  }
   const publicationsByCompound = new Map();
   const journalNames = new Map();
-  const paperEntries = Object.entries(IDX.papers);
+  const paperEntries = Object.entries(index.papers);
   const journalKey = meta => meta?.j?.trim().replace(/\s+/g, ' ').toLowerCase();
   for (const [doi, ids] of paperEntries) {
-    const meta = PM[doi];
+    const meta = metadata[doi];
     const year = publicationYear(paperDate(meta).slice(0, 4));
     const name = meta?.j?.trim().replace(/\s+/g, ' ');
     if (year === null && !name) continue;
@@ -661,6 +982,81 @@ function catalog(q) {
     time: Number.isFinite(time) && time > 0 ? String(time) : '',
     icRange: lo === null && hi === null && IC50_RANGES.some(([id]) => id === requestedICRange) ? requestedICRange : '',
     lo, hi };
+  return { index, metadata, C, LN, ORG, CS, publicationsByCompound, journalNames, paperEntries, journalKey,
+    metalCounts, oxOptions, requestedSort, requestedPaperSort, st };
+}
+
+const customPublicationPeriod = st => st.yearFrom !== null || st.yearTo !== null;
+const manualICRange = st => st.lo != null || st.hi != null;
+const hasICFilter = st => st.tissue || st.line !== '' || st.time || st.icRange || manualICRange(st);
+const icInRange = (st, value, range) => st.icRange
+  ? st.icRange === (range ?? rangeFor(value, IC50_RANGES))
+  : (st.lo == null || value >= st.lo) && (st.hi == null || value <= st.hi);
+const hasData = (c, k) => {
+  if (k === 'approved') return APPROVAL_KINDS.some(kind => c.clinical?.[kind]);
+  if (k === 'ic50') return Object.entries(cytoCounts(c)).some(([type, count]) => count > 0 && isCellular50(type));
+  return c.k[k] || c.clinical?.[k];
+};
+
+function catalogCriteria({ index, metadata, st, CS, publicationsByCompound, journalKey, LN, ORG }) {
+  const t = st.q.trim().toLowerCase();
+  const paperDoi = paperDoiForQuery(t, index);
+  const paperIds = paperDoi ? new Set(index.papers[paperDoi]) : null;
+  const customYears = customPublicationPeriod(st);
+  const matchesCustomYear = year => (st.yearFrom === null || year >= st.yearFrom) && (st.yearTo === null || year <= st.yearTo);
+  const matchesPublicationYear = publication => customYears
+    ? publication && [...publication.years].some(matchesCustomYear)
+    : !st.pubYear || publication?.periods.has(st.pubYear);
+  const matchesPaperQuery = doi => {
+    if (paperDoi && doi !== paperDoi) return false;
+    const meta = metadata[doi];
+    if (st.journal && journalKey(meta) !== st.journal) return false;
+    if (!customYears && !st.pubYear) return true;
+    const year = publicationYear(paperDate(meta).slice(0, 4));
+    return year !== null && (customYears ? matchesCustomYear(year) : rangeFor(year, PUBLICATION_PERIODS) === st.pubYear);
+  };
+  const assayOK = (line, time, value) => (!st.tissue || ORG[line] === st.tissue)
+    && (st.line === '' || LN[st.line] === line) && (!st.time || String(time) === st.time) && icInRange(st, value);
+  const required = [...st.has];
+  const baseOK = c => (!CS.res || CS.res.ids.has(c.id)) && required.every(k => hasData(c, k))
+    && (!t || label(c).toLowerCase().includes(t) || c.id.toLowerCase().includes(t)
+      || c.n.some(name => name.toLowerCase().includes(t)) || paperIds?.has(c.id));
+
+  const facets = c => {
+    const elements = metalsOf(c.m);
+    const nuclei = c.nuclearity >= 4 ? '4+' : String(c.nuclearity ?? '');
+    const state = c.m === st.metal && Number.isInteger(c.ox) ? String(c.ox) : '';
+    const metalOK = st.metal === 'All' || elements.includes(st.metal);
+    const scaffoldOK = !st.scaffold || c.scaffolds?.includes(st.scaffold);
+    const oxOK = !st.ox || st.ox === state;
+    const nucleiOK = !st.nuclearity || st.nuclearity === nuclei;
+    const compositionOK = !st.composition || c.heteronuclear === (st.composition === 'hetero');
+    const weightRange = rangeFor(c.mw, WEIGHT_RANGES);
+    const logpRange = rangeFor(c.lp, LOGP_RANGES);
+    const meltingRangeIds = c.mp_intervals ? meltingRanges(c.mp_intervals) : [];
+    const weightOK = !st.weight || st.weight === (weightRange || NO_RANGE_DATA[0]);
+    const logpOK = !st.logp || st.logp === (logpRange || NO_RANGE_DATA[0]);
+    const meltingOK = !st.melting || (st.melting === NO_RANGE_DATA[0]
+      ? !meltingRangeIds.length : meltingRangeIds.includes(st.melting));
+    const publication = publicationsByCompound.get(c.id);
+    const selectedPublication = st.journal ? publication?.journals.get(st.journal) : publication;
+    const journalOK = !st.journal || !!selectedPublication;
+    const publicationOK = journalOK && matchesPublicationYear(selectedPublication);
+    const otherFacetsOK = metalOK && scaffoldOK && oxOK && nucleiOK && compositionOK;
+    return { elements, nuclei, state, metalOK, scaffoldOK, oxOK, nucleiOK, compositionOK, weightRange,
+      logpRange, meltingRangeIds, weightOK, logpOK, meltingOK, publication, selectedPublication, journalOK,
+      publicationOK, otherFacetsOK };
+  };
+  return { paperDoi, customYears, matchesCustomYear, matchesPublicationYear, matchesPaperQuery, assayOK, baseOK, facets };
+}
+
+function catalog(q) {
+  const context = catalogContext(q, IDX, PM);
+  const { C, LN, ORG, CS, publicationsByCompound, journalNames, paperEntries, metalCounts, oxOptions,
+    requestedSort, requestedPaperSort, st } = context;
+  if (cachedStructureSearch?.smi === CS.smi && cachedStructureSearch.mode === CS.mode && cachedStructureSearch.thr === CS.thr) {
+    CS.res = cachedStructureSearch.res;
+  }
   const topMetals = ['All', ...[...metalCounts].sort((a, b) => b[1] - a[1]).slice(0, 9).map(([m]) => m)];
   const otherMetals = [...metalCounts.keys()].filter(m => !topMetals.includes(m)).sort();
   const countedFilter = (id, label, search = '') => `<div class="counted-filter" id="${id}">
@@ -675,6 +1071,9 @@ function catalog(q) {
     <div class="catalog-title-row">
       <h2>Search the registry</h2>
       <span class="catalog-count" id="cnt" role="status"></span>
+    </div>
+    <div class="catalog-alert-summary" id="catalog-alert-summary" hidden>
+      <span></span> <a href="#/compounds">Clear highlights</a>
     </div>
   </div>
   <button type="button" class="btn catalog-filter-toggle" id="catalog-filter-toggle" aria-expanded="false" aria-controls="catalog-structure catalog-picker">
@@ -758,8 +1157,12 @@ function catalog(q) {
             <label for="paper-sort">Sort</label>
             <select class="search-mode" id="paper-sort"><option value="new">Newest first</option><option value="count">Most matching complexes</option></select>
           </div>
+          <div class="catalog-result-buttons">
+            <button class="btn ghost save-search-button" type="button" id="catalog-save-search"${localOrcid ? '' : ' hidden'}><span aria-hidden="true">🔖</span> Save search</button>
+          </div>
         </div>
       </div>
+      <p class="smsg" id="save-search-confirmation" role="status"></p>
       <p class="smsg warn" id="catalog-export-error" role="status"></p>
       <a class="catalog-paper-match" id="paper-match" hidden></a>
       <div class="grid" id="grid"></div>
@@ -787,7 +1190,7 @@ function catalog(q) {
   const filtersToggle = $('#catalog-filter-toggle');
   const grid = $('#grid');
   const results = $('#catalog-results');
-  const catalogDownload = csvButton($('.catalog-result-actions', results));
+  const catalogDownload = csvButton($('.catalog-result-buttons', results));
   const catalogExportError = $('#catalog-export-error');
   const paperResults = $('#paper-results');
   const resultTabs = [...results.querySelectorAll('[data-view]')];
@@ -825,7 +1228,6 @@ function catalog(q) {
   const filterCount = $('#filter-count');
   const activeFilters = $('#active-filters');
   const filterToolbar = $('#catalog-toolbar');
-  const customPublicationPeriod = () => st.yearFrom !== null || st.yearTo !== null;
   const renderActiveFilters = () => {
     const activeWeight = rangeOption(st.weight, WEIGHT_RANGES);
     const activeLogp = rangeOption(st.logp, LOGP_RANGES);
@@ -846,7 +1248,7 @@ function catalog(q) {
       ['logp', activeLogp && `logP ${activeLogp[1]}`],
       ['melting', activeMelting && (activeMelting === NO_RANGE_DATA ? 'MP: No data' : `MP ${activeMelting[1]} °C`)],
       ['pubYear', activePublicationPeriod && `Published: ${activePublicationPeriod[1]}`],
-      ['customYears', customPublicationPeriod() && `Published: ${customYears}`],
+      ['customYears', customPublicationPeriod(st) && `Published: ${customYears}`],
       ['journal', journalNames.get(st.journal)],
       ...[...st.has].map(kind => [`data:${kind}`, CLINICAL_FILTERS[kind] ?? FILTER_KIND[kind], kind]),
       ['tissue', st.tissue],
@@ -867,17 +1269,6 @@ function catalog(q) {
   $('#catalog-show-results').onclick = () => {
     filtersToggle.setAttribute('aria-expanded', 'false');
     filtersToggle.focus();
-  };
-  const manualICRange = () => st.lo != null || st.hi != null;
-  const icFilter = () => st.tissue || st.line !== '' || st.time || st.icRange || manualICRange();
-  const icInRange = (value, range) => st.icRange
-    ? st.icRange === (range ?? rangeFor(value, IC50_RANGES))
-    : (st.lo == null || value >= st.lo) && (st.hi == null || value <= st.hi);
-  const icOk = ([l, t, v]) => (!st.tissue || ORG[LN[l]] === st.tissue) && (st.line === '' || l === +st.line) && (!st.time || String(t) === st.time) && icInRange(v);
-  const hasData = (c, k) => {
-    if (k === 'approved') return APPROVAL_KINDS.some(k => c.clinical?.[k]);
-    if (k === 'ic50') return Object.entries(cytoCounts(c)).some(([type, count]) => count > 0 && isCellular50(type));
-    return c.k[k] || c.clinical?.[k];
   };
   const metalButtons = $('#mchips').querySelectorAll('[data-m]');
   const dataButtons = $('#catalog-picker').querySelectorAll('[data-k]');
@@ -928,7 +1319,7 @@ function catalog(q) {
   const countCytotoxicity = (measurements, counts) => {
     const tissues = new Set(), lines = new Set(), times = new Set(), intervals = new Set();
     if (!st.tissue && st.line === '' && !st.time) intervals.add('');
-    if (!st.icRange && !manualICRange()) {
+    if (!st.icRange && !manualICRange(st)) {
       // Clearing the last cytotoxicity condition also admits compounds with no IC₅₀ values.
       if (!st.time && (st.tissue || st.line === '')) tissues.add('');
       if (!st.tissue && !st.time) lines.add('');
@@ -946,7 +1337,7 @@ function catalog(q) {
         intervals.add('');
         if (interval) intervals.add(interval);
       }
-      if (!icInRange(value, interval)) continue;
+      if (!icInRange(st, value, interval)) continue;
       if (timeOK) {
         // Changing tissue clears the cell line, while keeping the same tissue preserves it.
         if (tissue && (tissue !== st.tissue || lineOK)) tissues.add(tissue);
@@ -996,7 +1387,7 @@ function catalog(q) {
     setOptions($('#ftis'), [['', 'All tissues'], ...tissues], tissue, st.tissue);
     setOptions($('#ftime'), [['', 'All exposure times'], ...times], time, st.time);
     const intervalOptions = [['', 'No IC₅₀ range'], ...IC50_RANGES];
-    if (manualICRange()) {
+    if (manualICRange(st)) {
       icRange.set('custom', resultCount);
       setOptions($('#ficrange'), [['custom', 'Custom range'], ...intervalOptions], icRange, 'custom', intervalOptions);
     } else {
@@ -1029,8 +1420,42 @@ function catalog(q) {
     }
     if (ranked.includes(focused) && document.activeElement !== focused) focused.focus({preventScroll: true});
   };
+  let activeNotification = null;
+  $('#catalog-save-search').onclick = event => {
+    const summary = [...activeFilters.querySelectorAll('button > span:first-child')].map(element => element.textContent).join(' · ');
+    openSaveSearch(event, summary);
+  };
+  const alertSummary = $('#catalog-alert-summary');
+  const newAlertOnly = localOrcid && q.has('alert') && q.get('alertNew') === '1';
+  if (localOrcid && q.has('alert')) {
+    alertSummary.querySelector('a').href = savedCatalogRoute(location.hash);
+    if (newAlertOnly) {
+      alertSummary.querySelector('span').textContent = 'Loading new complexes…';
+      alertSummary.querySelector('a').textContent = 'View full search';
+      alertSummary.hidden = false;
+    }
+    openSearchNotification(q.get('alert')).then(notification => {
+      if (!alertSummary.isConnected) return;
+      if (!notification) {
+        if (newAlertOnly) alertSummary.querySelector('span').textContent = 'This search alert is unavailable.';
+        return;
+      }
+      activeNotification = notification;
+      alertSummary.querySelector('span').textContent = newAlertOnly
+        ? alertQuantity(newAlertCompounds(notification), 'new complex in this update', 'new complexes in this update')
+        : notificationSummary(notification);
+      alertSummary.hidden = false;
+      render();
+    }).catch(() => {
+      if (!alertSummary.isConnected) return;
+      alertSummary.querySelector('span').textContent = 'Could not load this search alert.';
+      alertSummary.hidden = false;
+    });
+  }
   const render = () => {
-    const t = st.q.trim().toLowerCase(), R = CS.res, F = icFilter();
+    const R = CS.res, F = hasICFilter(st);
+    const { paperDoi, customYears, matchesCustomYear, matchesPublicationYear, matchesPaperQuery,
+      assayOK, baseOK, facets } = catalogCriteria(context);
     const canSortByIC = st.line !== '' || !!st.time;
     if (R?.score && !similaritySort.parentNode) sort.append(similaritySort);
     if (!R?.score) similaritySort.remove();
@@ -1043,49 +1468,21 @@ function catalog(q) {
     }
     const sortMode = missingSimilarity ? 'p' : requestedOrder || (R?.score ? 'sim' : 'p');
     sort.value = sortMode;
-    const required = [...st.has];
-    const paperDoi = paperDoiForQuery(t);
-    const paperIds = paperDoi ? new Set(IDX.papers[paperDoi]) : null;
     const scaffoldMetal = SCAFFOLDS.find(item => item.id === st.scaffold)?.metal;
     const metals = new Map(), nuclearity = new Map(), composition = new Map(), oxidation = new Map();
     const weights = new Map(), logpValues = new Map(), meltingPoints = new Map();
     const publicationCounts = new Map(), journalCounts = new Map();
-    const customYears = customPublicationPeriod();
-    const matchesCustomYear = year => (st.yearFrom === null || year >= st.yearFrom) && (st.yearTo === null || year <= st.yearTo);
-    const matchesPublicationYear = publication => customYears
-      ? publication && [...publication.years].some(matchesCustomYear)
-      : !st.pubYear || publication?.periods.has(st.pubYear);
     const scaffolds = new Map();
     const cytotoxicity = { tissue: new Map(), line: new Map(), time: new Map(), icRange: new Map() };
     const bestIC = new Map(), matchedIC = new Map(), rows = [];
     for (const c of C) {
-      if (R && !R.ids.has(c.id)) continue;
-      if (t && !label(c).toLowerCase().includes(t) && !c.id.toLowerCase().includes(t) &&
-        !c.n.some(n => n.toLowerCase().includes(t)) && !paperIds?.has(c.id)) continue;
-      if (!required.every(k => hasData(c, k))) continue;
-      const elements = metalsOf(c.m);
-      const nuclei = c.nuclearity >= 4 ? '4+' : String(c.nuclearity ?? '');
-      const state = c.m === st.metal && Number.isInteger(c.ox) ? String(c.ox) : '';
-      const metalOK = st.metal === 'All' || elements.includes(st.metal);
-      const scaffoldOK = !st.scaffold || c.scaffolds?.includes(st.scaffold);
-      const oxOK = !st.ox || st.ox === state;
-      const nucleiOK = !st.nuclearity || st.nuclearity === nuclei;
-      const compositionOK = !st.composition || c.heteronuclear === (st.composition === 'hetero');
-      const weightRange = rangeFor(c.mw, WEIGHT_RANGES);
-      const logpRange = rangeFor(c.lp, LOGP_RANGES);
-      const meltingRangeIds = c.mp_intervals ? meltingRanges(c.mp_intervals) : [];
-      const weightOK = !st.weight || st.weight === (weightRange || NO_RANGE_DATA[0]);
-      const logpOK = !st.logp || st.logp === (logpRange || NO_RANGE_DATA[0]);
-      const meltingOK = !st.melting || (st.melting === NO_RANGE_DATA[0]
-        ? !meltingRangeIds.length : meltingRangeIds.includes(st.melting));
-      const publication = publicationsByCompound.get(c.id);
-      const selectedPublication = st.journal ? publication?.journals.get(st.journal) : publication;
-      const journalOK = !st.journal || !!selectedPublication;
-      const publicationOK = journalOK && matchesPublicationYear(selectedPublication);
-      const otherFacetsOK = metalOK && scaffoldOK && oxOK && nucleiOK && compositionOK;
-
+      if (newAlertOnly && !activeNotification?.counts[c.id]?.new) continue;
+      if (!baseOK(c)) continue;
+      const { elements, nuclei, state, metalOK, scaffoldOK, oxOK, nucleiOK, compositionOK, weightRange,
+        logpRange, meltingRangeIds, weightOK, logpOK, meltingOK, publication, selectedPublication, journalOK,
+        publicationOK, otherFacetsOK } = facets(c);
       if (otherFacetsOK && weightOK && logpOK && meltingOK && publicationOK) countCytotoxicity(c.ics, cytotoxicity);
-      const icMatches = F ? c.ics.filter(icOk) : null;
+      const icMatches = F ? c.ics.filter(([line, time, value]) => assayOK(LN[line], time, value)) : null;
       if (F && !icMatches.length) continue;
       if (otherFacetsOK) {
         if (logpOK && meltingOK && publicationOK) addRangeCount(weights, weightRange);
@@ -1214,18 +1611,12 @@ function catalog(q) {
     const publicationKeys = keys[sortMode] ? null : new Map(rows.map(c => [c.id, publicationSortKey(c)]));
     const key = keys[sortMode] ?? (c => publicationKeys.get(c.id));
     rows.sort((a, b) => {
+      const newFirst = Number(Boolean(activeNotification?.counts[b.id])) - Number(Boolean(activeNotification?.counts[a.id]));
+      if (newFirst) return newFirst;
       const x = key(a), y = key(b);
       return x < y ? -1 : x > y ? 1 : 0;
     });
     const paperCounts = new Map();
-    const matchesPaperQuery = doi => {
-      if (paperDoi && doi !== paperDoi) return false;
-      const meta = PM[doi];
-      if (st.journal && journalKey(meta) !== st.journal) return false;
-      if (!customYears && !st.pubYear) return true;
-      const year = publicationYear(paperDate(meta).slice(0, 4));
-      return year !== null && (customYears ? matchesCustomYear(year) : rangeFor(year, PUBLICATION_PERIODS) === st.pubYear);
-    };
     if (F) {
       for (const matches of matchedIC.values()) {
         const sources = new Set(matches.map(([, , , source]) => IDX.ic_sources?.[source]).filter(Boolean));
@@ -1266,28 +1657,17 @@ function catalog(q) {
     grid.hidden = showPapers;
     grid.innerHTML = showPapers ? '' : rows.slice(0, shown).map(c => card(c, {
       sim: R?.score?.get(c.id), icMatch: F ? catalogICMatch(matchedIC.get(c.id), LN) : '',
+      alert: activeNotification?.counts[c.id],
     })).join('');
     paperResults.hidden = !showPapers;
     if (showPapers) {
       const order = paperSort.value;
-      const papers = [...paperCounts].sort(([a, aCount], [b, bCount]) => {
-        const byDate = paperDateOrder(PM[b]) - paperDateOrder(PM[a]);
-        return (order === 'count' ? bCount - aCount : 0) || byDate || a.localeCompare(b);
-      });
+      const papers = [...paperCounts].sort(([a, aCount], [b, bCount]) =>
+        (order === 'count' ? bCount - aCount : 0) || comparePaperDates(a, b));
       catalogDownload.onclick = () => downloadCSV('OBMD-papers.csv',
         [...PAPER_CSV_FIELDS, 'Matching_complexes'], papers.map(([doi, n]) => [...paperCSVRow(doi), n]));
-      paperResults.innerHTML = papers.slice(0, shown).map(([doi, n]) => {
-        const meta = PM[doi];
-        const citation = [meta && pAu(meta, 3), meta?.j, formatPaperDate(meta)].filter(Boolean).join(' · ');
-        return `<a class="catalog-paper-row" href="#/paper/${encodeURIComponent(doi)}">
-          <strong>${tHtml(meta?.t || doi)}</strong>
-          ${citation ? `<small>${esc(citation)}</small>` : ''}
-          <div class="catalog-paper-summary">
-            <span class="catalog-paper-count">${formatCount.format(n)} matching complex${n === 1 ? '' : 'es'}</span>
-            ${paperDataBadges(doi)}
-          </div>
-        </a>`;
-      }).join('') || '<p class="catalog-paper-empty">No papers match the current filters.</p>';
+      paperResults.innerHTML = papers.slice(0, shown).map(([doi, n]) => paperResultRow(doi, n, true)).join('')
+        || '<p class="catalog-paper-empty">No papers match the current filters.</p>';
     } else {
       const exportComplexes = async () => {
         catalogExportError.textContent = '';
@@ -1311,7 +1691,7 @@ function catalog(q) {
       catalogDownload.onclick = exportComplexes;
     }
     $('#more').style.display = resultCount > shown ? '' : 'none';
-    if (returnPosition && !searchButton.disabled) {
+    if (returnPosition && !searchButton.disabled && (!newAlertOnly || activeNotification)) {
       const position = returnPosition;
       returnPosition = null;
       requestAnimationFrame(() => {
@@ -2260,7 +2640,26 @@ function showLiterature(c) {
   render();
 }
 
-function downloadCSV(filename, headers, rows) {
+async function downloadCSV(filename, headers, rows) {
+  const safeFilename = filename.replace(/[^\w.-]+/g, '-');
+  if (localOrcid) {
+    try {
+      const response = await fetch('/api/orcid/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: safeFilename }),
+      });
+      if (response.status === 401) {
+        const notice = 'Sign in with ORCID to export CSV. We record your ORCID iD, the export filename, and its time. After signing in, select Download CSV again.';
+        if (window.confirm(notice)) startOrcidLogin();
+        return;
+      }
+      if (!response.ok && response.status !== 404) throw new Error('Export unavailable');
+    } catch {
+      window.alert('CSV export is temporarily unavailable. Please try again.');
+      return;
+    }
+  }
   const cell = value => {
     let text = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
     // Keep imported text from being evaluated as a spreadsheet formula.
@@ -2271,7 +2670,7 @@ function downloadCSV(filename, headers, rows) {
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename.replace(/[^\w.-]+/g, '-');
+  link.download = safeFilename;
   document.body.append(link);
   link.click();
   link.remove();

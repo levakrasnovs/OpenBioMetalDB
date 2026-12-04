@@ -19,7 +19,7 @@
 <link rel="icon" type="image/svg+xml" sizes="any" href="img/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=103">
+<link rel="stylesheet" href="style.css?v=14cfcf6a5de9">
 <script>try{const t=localStorage.getItem('obmd-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>
@@ -92,10 +92,98 @@
   </button>
   <div class="right" id="header-menu">
     <nav aria-label="Main navigation"><a href="#/">Home</a><a href="#/compounds">Compounds</a><a href="#/compounds?has=efficacy">In vivo</a><a href="#/compounds?has=ic50">Cytotoxicity</a><a href="#/compounds?has=logp">Lipophilicity</a><a href="#/data">Download and cite</a></nav>
+    <button type="button" class="login" id="login" aria-label="Login with ORCID" hidden>
+      Login <img src="img/orcid.svg" width="20" height="20" alt="">
+    </button>
+    <a class="account" id="account" href="#/account" hidden>
+      <img src="img/orcid.svg" width="20" height="20" alt=""><span id="account-label"></span>
+    </a>
+    <details class="search-alerts" id="search-alerts" hidden>
+      <summary aria-label="Search alerts">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>
+        <span id="search-alert-count" hidden></span>
+        <span class="theme-label">Search alerts</span>
+      </summary>
+      <div class="search-alert-panel">
+        <div class="search-alert-heading"><strong>Search alerts</strong><button class="btn ghost" type="button" id="search-alert-read" hidden>Mark all as read</button></div>
+        <p id="search-alert-status" role="status"></p>
+        <ul id="search-alert-list" class="search-alert-list"></ul>
+      </div>
+    </details>
     <button type="button" class="theme" id="theme" aria-label="Switch theme"><span aria-hidden="true">◐</span><span class="theme-label">Switch theme</span></button>
   </div>
 </header>
 <main id="app"><p class="empty">Loading…</p></main>
+<template id="account-page-template">
+  <section class="page account-page">
+    <h1>My account</h1>
+    <section class="account-section" aria-labelledby="account-name">
+      <div>
+        <h2 id="account-name"></h2>
+        <a id="account-orcid" target="_blank" rel="noopener noreferrer">
+          <img src="img/orcid.svg" width="18" height="18" alt="ORCID iD"><span></span>
+        </a>
+      </div>
+      <div class="account-name-actions">
+        <button class="btn ghost" type="button" id="account-edit-name" aria-controls="account-name-form" aria-expanded="false">Edit name</button>
+        <button class="btn ghost" type="button" id="account-logout">Log out</button>
+      </div>
+      <form class="account-name-form" id="account-name-form" hidden>
+        <label for="account-display-name">Display name</label>
+        <input id="account-display-name" type="text" autocomplete="name" maxlength="100" required>
+        <div class="account-name-actions">
+          <button class="btn" type="submit" id="account-save-name">Save</button>
+          <button class="btn ghost" type="button" id="account-cancel-name">Cancel</button>
+        </div>
+      </form>
+      <p class="account-name-status" id="account-name-status" role="status"></p>
+    </section>
+    <section class="account-section" aria-labelledby="account-affiliation-title">
+      <div class="account-affiliation-header">
+        <h2 id="account-affiliation-title">Affiliation</h2>
+        <button type="button" class="btn ghost" id="account-edit-affiliation" aria-controls="account-affiliation" aria-expanded="false">Edit affiliation</button>
+      </div>
+      <div>
+        <span id="account-ror-name"></span>
+        <a id="account-ror-link" target="_blank" rel="noopener noreferrer" hidden></a>
+        <small id="account-ror-source"></small>
+      </div>
+      <form id="account-affiliation" hidden>
+        <fieldset id="account-affiliation-controls">
+          <label for="account-ror-query">Find an organization in ROR</label>
+          <div class="account-affiliation-row">
+            <input id="account-ror-query" type="search" placeholder="Organization name" minlength="2" maxlength="120" required>
+            <button class="btn ghost" type="submit">Search</button>
+            <button type="button" class="btn ghost" id="account-ror-remove" hidden>Remove</button>
+          </div>
+          <ul id="account-ror-results" class="account-ror-results" hidden></ul>
+        </fieldset>
+      </form>
+      <p id="account-ror-status" role="status"></p>
+    </section>
+    <section class="account-section" aria-labelledby="account-searches-title">
+      <h2 id="account-searches-title">Saved searches</h2>
+      <p class="account-download-status" id="account-search-status" role="status"></p>
+      <ul class="search-alert-list" id="account-searches"></ul>
+    </section>
+    <section class="account-section" aria-labelledby="account-downloads-title">
+      <h2 id="account-downloads-title">CSV download history</h2>
+      <ul class="account-downloads" id="account-downloads" aria-label="CSV downloads" hidden></ul>
+      <p class="account-download-status" id="account-download-status" role="status"></p>
+      <button class="btn ghost" type="button" id="account-download-more" hidden>Load more</button>
+    </section>
+  </section>
+</template>
+<dialog class="save-search-dialog" id="save-search-dialog" aria-labelledby="save-search-title">
+  <form id="save-search-form">
+    <h2 id="save-search-title">Save search</h2>
+    <label for="save-search-name">Search name</label>
+    <input id="save-search-name" maxlength="100" required>
+    <label class="save-search-toggle"><input id="save-search-enabled" type="checkbox" checked> Notify me about new measurements</label>
+    <p id="save-search-status" role="status"></p>
+    <div><button class="btn ghost" id="save-search-cancel" type="button">Cancel</button><button class="btn" id="save-search-submit" type="submit">Save search</button></div>
+  </form>
+</dialog>
 <footer>
   <span>OpenBioMetalDB</span>
   <nav aria-label="Footer">
@@ -105,6 +193,7 @@
   </nav>
 </footer>
 <div class="tip" id="tip"></div>
-<script src="app.js?v=262"></script>
+<script src="search_alerts.js?v=7d3cfa707ae5"></script>
+<script src="app.js?v=8b761bd8dc91"></script>
 </body>
 </html>
