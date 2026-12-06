@@ -47,9 +47,23 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=3892e523ab79`);
+  const response = await fetch(`c/${id}.json?v=acf216752eaf`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
+}
+
+let mechanisticEvidenceLoading;
+async function loadMechanisticEvidence(scope, key) {
+  if (!localOrcid) return { rows: [] };
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=14').then(response => {
+    if (!response.ok) throw new Error('Could not load mechanistic evidence');
+    return response.json();
+  }).catch(() => {
+    mechanisticEvidenceLoading = undefined;
+    return null;
+  });
+  const data = await mechanisticEvidenceLoading;
+  return { rows: (data?.[scope][key] ?? []).map(i => data.rows[i]) };
 }
 
 /* theme */
@@ -392,7 +406,7 @@ const PHOTO_LABEL = 'Photocytotoxicity';
 const PHOTO_SHORT_LABEL = 'Photo';
 const DATA_ICONS = {
   efficacy: '🐁', photo: '🌞', logp: '💧', ic50: '🧫', mp: '🌡️', solubility: '💦',
-  toxicity: '⚠️', pk: '⏱️', survival: '❤️', organs: '🫀', biodist: '📍', biomarkers: '🔬',
+  toxicity: '⚠️', pk: '⏱️', survival: '❤️', organs: '🫀', biodist: '📍', biomarkers: '🔬', mechanistic: '🎯',
   fda: '💊', approved: '💊', jp: '🇯🇵', cn: '🇨🇳', trials: '🧪',
 };
 const APPROVAL_LABELS = { fda: 'FDA approved', jp: 'Approved in Japan', cn: 'Approved in China' };
@@ -400,12 +414,12 @@ const APPROVAL_KINDS = Object.keys(APPROVAL_LABELS);
 const CLINICAL_LABELS = { ...APPROVAL_LABELS, trials: 'Clinical trials' };
 const clinicalPhaseLabel = phase => phase ? `Max phase ${esc(phase)}` : CLINICAL_LABELS.trials;
 const dataIcon = kind => DATA_ICONS[kind] ? `<span aria-hidden="true">${DATA_ICONS[kind]}</span> ` : '';
-const SECTION_DATA_KIND = { ic: 'ic50', photo: 'photo', iv: 'efficacy', lp: 'logp', mp: 'mp', solubility: 'solubility' };
+const SECTION_DATA_KIND = { ic: 'ic50', photo: 'photo', iv: 'efficacy', lp: 'logp', mp: 'mp', solubility: 'solubility', mechanistic: 'mechanistic' };
 const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=3892e523ab79`;
+const structureUrl = id => `s/${id}.svg?v=c9784dc3a987`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean);
 
@@ -463,7 +477,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=3892e523ab79').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=a3195329e490').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=7bce12915f3e').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=531fb3c1575c').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -572,7 +586,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=292eb07e6f11').then(r => r.json());
+    LIG = await fetch('ligands.json?v=0a70830f532f').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -594,7 +608,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=324472dcdb52').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=ded1118b02ea').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -602,7 +616,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=05ae44c4a210').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=e4b0b5317584').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -2145,10 +2159,10 @@ async function paperPage(d) {
   scrollTo(0, 0);
   if (!ids.length) return;
   const data = $('#paperData');
-  const results = await Promise.allSettled(ids.map(loadCompound));
+  const [results, mechanistic] = await Promise.all([Promise.allSettled(ids.map(loadCompound)), loadMechanisticEvidence('papers', d)]);
   if (!data.isConnected) return;
   const compounds = results.filter(result => result.status === 'fulfilled').map(result => result.value);
-  showPaperData(data, compounds, d, compounds.length !== ids.length);
+  showPaperData(data, compounds, d, compounds.length !== ids.length, mechanistic);
 }
 
 function studyName(row) {
@@ -2163,7 +2177,7 @@ function studyNameCell(row) {
 
 const matchesPaper = (row, source) => canonicalPaperDoi(String(row.DOI ?? row.doi ?? '')) === source;
 
-function showPaperData(container, compounds, source, incomplete) {
+function showPaperData(container, compounds, source, incomplete, { rows: mechanistic }) {
   const doiKey = source.toLowerCase();
   const byId = new Map(compounds.map(c => {
     const rows = Object.fromEntries(Object.keys(KIND).map(kind => [kind, (c[kind] ?? [])
@@ -2173,10 +2187,12 @@ function showPaperData(container, compounds, source, incomplete) {
     const meltingPoints = (c.melting_points ?? [])
       .filter(row => row.source && canonicalPaperDoi(row.source.trim().toLowerCase()) === doiKey)
       .map(row => ({ ...row, paperCompound: { id: c.id, name: label(c) } }));
-    return [c.id, { rows, meltingPoints, name: name ? studyName(name) : label(c) }];
+    const evidence = mechanistic.filter(row => row.OBMD_ID === c.id)
+      .map(row => ({ ...row, paperCompound: { id: c.id, name: label(c), approved: APPROVAL_KINDS.some(kind => c.clinical?.[kind]) } }));
+    return [c.id, { rows, meltingPoints, evidence, name: name ? studyName(name) : label(c) }];
   }));
   for (const [id, c] of byId) {
-    if (!c.meltingPoints.length && !Object.values(c.rows).some(rows => rows.length)) byId.delete(id);
+    if (!c.meltingPoints.length && !c.evidence.length && !Object.values(c.rows).some(rows => rows.length)) byId.delete(id);
   }
   const state = incomplete ? '<p role="status">Some compound data could not be loaded.</p>' : '';
   container.innerHTML = state + (byId.size ? `<h3 class="paper-data-heading">Study data</h3>
@@ -2187,11 +2203,14 @@ function showPaperData(container, compounds, source, incomplete) {
   if (!byId.size) return;
   const picker = $('#paperStudyCompound', container);
   const target = $('#paperStudySections', container);
+  const mechanisticFilters = {
+    query: '', type: '', cellLine: '', lines: mechanisticCellLines(mechanistic),
+  };
   const render = () => {
     hideTip();
     const selection = picker?.value ? [byId.get(picker.value)] : [...byId.values()];
     const rows = Object.fromEntries(Object.keys(KIND).map(k => [k, selection.flatMap(c => c.rows[k])]));
-    const data = studyData(rows);
+    const data = studyData(rows, selection.flatMap(c => c.evidence));
     const sections = data.sections.flatMap(section => section[0] === 'iv'
       ? IV.filter(kind => rows[kind].length).map(kind => [DATA_SECTIONS[kind].slice(1), FILTER_KIND[kind], kind])
       : [section]);
@@ -2200,7 +2219,7 @@ function showPaperData(container, compounds, source, incomplete) {
     target.innerHTML = studyNavigation(sections) + studySectionMarkup(data)
       + (meltingPoints.length ? meltingPointSection(meltingPoints, true) : '');
     bindSectionNavigation(target);
-    fillStudySections(data, source, meltingPoints);
+    fillStudySections(data, source, meltingPoints, mechanisticFilters);
   };
   if (picker) picker.onchange = render;
   render();
@@ -2403,7 +2422,9 @@ function relatedResearchPage() {
 }
 
 /* ================= compound page ================= */
-function studyData(c) {
+const MECHANISTIC_TITLE = 'Mechanistic evidence';
+
+function studyData(c, mechanistic = []) {
   const dark = c.ic50.filter(r => (r[IC50_DARK] ?? r.IC50_Dark_value) != null);
   const light = c.ic50.filter(r => (r[IC50_LIGHT] ?? r.IC50_Light_value) != null);
   const inVivo = IV.some(k => c[k].length);
@@ -2414,8 +2435,9 @@ function studyData(c) {
     inVivo && ['iv', 'In vivo'],
     c.logp.length && ['lp', 'Lipophilicity'],
     solubility.length && ['solubility', 'Solubility'],
+    mechanistic.length && ['mechanistic', MECHANISTIC_TITLE],
   ].filter(Boolean);
-  return { c, dark, light, inVivo, logp: c.logp, solubility, sections };
+  return { c, dark, light, inVivo, logp: c.logp, solubility, mechanistic, sections };
 }
 
 function studyNavigation(sections) {
@@ -2465,21 +2487,427 @@ function solubilitySection(rows) {
   </section>`;
 }
 
-function studySectionMarkup({ dark, light, inVivo, logp, solubility }) {
+const MECHANISTIC_ASSIGNMENTS = {
+  interaction_supported: 'Evidence of interaction',
+  biochemical_inhibition_supported: 'Evidence of biochemical inhibition',
+  expression_or_phosphorylation_response_only: 'Expression or phosphorylation response',
+  cellular_activity_modulation_only: 'Cellular activity modulation',
+  structural_response_only: 'Structural response',
+  indirect_process_evidence_only: 'Indirect evidence of a process',
+  functional_dependency_only: 'Functional dependency',
+  sensitivity_factor_only: 'Sensitivity factor',
+  pathway_response_only: 'Pathway response',
+  no_inhibition_observed_under_tested_conditions: 'No inhibition under tested conditions',
+};
+
+const MECHANISTIC_ORDER = [
+  'interaction_supported',
+  'biochemical_inhibition_supported',
+  'no_inhibition_observed_under_tested_conditions',
+  'functional_dependency_only',
+  'sensitivity_factor_only',
+];
+
+const MECHANISTIC_ASSAYS = {
+  immunoblot: 'Immunoblotting',
+  tissue_staining: 'Tissue staining',
+  flow_cytometry: 'Flow cytometry',
+  immunofluorescence: 'Immunofluorescence microscopy',
+  qpcr: 'Quantitative PCR (qPCR)',
+  immunoassay: 'Immunoassay',
+  chemical_analysis: 'Chemical analysis',
+  cellular_enzyme_activity: 'Enzyme activity assay in a cellular system',
+  binding_biophysical: 'Biophysical binding assay',
+  purified_enzyme_activity: 'Activity assay with purified enzyme',
+  rna_seq_or_proteomics: 'RNA sequencing or proteomics',
+  pharmacological_rescue: 'Pharmacological rescue experiment',
+  genetic_perturbation: 'Genetic perturbation experiment',
+  target_engagement_cellular: 'Cellular target engagement assay',
+  reporter_assay: 'Reporter assay',
+  co_ip: 'Co-immunoprecipitation (co-IP)',
+  docking: 'Molecular docking',
+  protease_probe_imaging: 'Imaging with a protease probe',
+  epigenetic_readout: 'Epigenetic readout',
+  chromatin_immunoprecipitation: 'Chromatin immunoprecipitation (ChIP)',
+};
+
+function mechanisticCellLines(rows) {
+  return [...new Set(rows.flatMap(row => row.Cell_lines ?? []))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+}
+
+const mechanisticTagText = value => String(value ?? '').replaceAll('_', ' ').replace(/;\s*/g, ' · ');
+const mechanisticAssignment = type => MECHANISTIC_ASSIGNMENTS[type] ?? mechanisticTagText(type);
+
+const MECHANISTIC_DEFINITIONS = {
+  interaction_supported: 'Binding or association of the compound with the biomolecule was measured.',
+  biochemical_inhibition_supported: 'The isolated biomolecule lost activity in a cell-free assay with the compound.',
+  no_inhibition_observed_under_tested_conditions: 'Inhibition was tested and not detected under the stated conditions.',
+  cellular_activity_modulation_only: 'Activity of the biomolecule changed in treated cells or their lysates. Binding is not shown by this readout.',
+  expression_or_phosphorylation_response_only: 'Amount, location or phosphorylation of the biomolecule changed, or stayed unchanged, after treatment.',
+  structural_response_only: 'The structure or physical state of the biomolecule changed, for example DNA strand breaks or protein spectra.',
+  indirect_process_evidence_only: 'The readout marks a cellular process, such as autophagy or membrane damage, rather than the biomolecule itself.',
+  functional_dependency_only: 'Blocking the biomolecule or its pathway changed the effect of the compound.',
+  sensitivity_factor_only: 'The level of the biomolecule changed how sensitive cells were to the compound.',
+  pathway_response_only: 'A product or partner of the biomolecule changed, not the biomolecule itself.',
+};
+
+const MECHANISTIC_DIRECTIONS = {
+  increase: ['↑', 'Increase'],
+  decrease: ['↓', 'Decrease'],
+  inhibition: ['↓', 'Inhibition'],
+  binding: ['⇄', 'Binding'],
+  stabilization: ['▲', 'Stabilization'],
+  no_effect: ['=', 'No change'],
+  modifies_sensitivity: ['±', 'Sensitivity'],
+  change_unspecified: ['~', 'Changed'],
+};
+
+const MECHANISTIC_ENDPOINTS = {
+  IC50: 'IC<sub>50</sub>', EC50: 'EC<sub>50</sub>', Kd: 'K<sub>d</sub>', Kb: 'K<sub>b</sub>', "logK'": 'log K′',
+  concentration_for_complete_inhibition: 'Complete inhibition at',
+};
+const MECHANISTIC_PERCENT = { percent_remaining: 'remaining', percent_inhibition: 'inhibition', percent_of_control: 'of control' };
+
+const mechanisticUnits = text => esc(text).replace(/\bu(M|g|L|mol)\b/g, 'µ$1');
+
+function mechanisticNumber(value) {
+  const match = String(value).match(/^(-?[\d.]+)e([+-]?\d+)$/i);
+  return match ? `${esc(match[1])} × 10<sup>${Number(match[2]).toString().replace('-', '−')}</sup>` : esc(value);
+}
+
+function mechanisticValue(row) {
+  if (!row.Value || row.Observed_effect?.includes(row.Value)) return '';
+  const number = mechanisticNumber(row.Value) + (row.Error ? ` ± ${mechanisticNumber(row.Error)}` : '');
+  if (MECHANISTIC_PERCENT[row.Endpoint]) return `${number}% ${MECHANISTIC_PERCENT[row.Endpoint]}`;
+  const unit = row.Unit ? ` ${mechanisticUnits(row.Unit).replace(/\^-(\d+)/, '<sup>−$1</sup>')}` : '';
+  const endpoint = MECHANISTIC_ENDPOINTS[row.Endpoint] ?? esc(mechanisticTagText(row.Endpoint));
+  return `${endpoint}${endpoint.endsWith(' at') ? '' : ' ='} ${number}${unit}`;
+}
+
+function mechanisticDirections(rows) {
+  const kinds = [...new Set(rows.flatMap(row => String(row.Effect_direction ?? '').split(';').map(part => part.trim()).filter(Boolean)))];
+  return kinds.map(kind => {
+    const [symbol, text] = MECHANISTIC_DIRECTIONS[kind] ?? ['', mechanisticTagText(kind)];
+    return `<span class="mechanistic-direction direction-${esc(kind)}"><span aria-hidden="true">${symbol}</span> ${esc(text)}</span>`;
+  }).join('');
+}
+
+function mechanisticConditions(row) {
+  return [row.Concentration && `Dose ${row.Concentration}`, row.Exposure_time && `Time ${row.Exposure_time}`]
+    .filter(Boolean).map(mechanisticUnits).join(' · ');
+}
+
+function mechanisticAssay(row) {
+  return (row.Assay_description || row.Assay_type || '').replace(/\.$/, '').split(';')
+    .map(part => part.trim()).filter(Boolean)
+    .map(part => MECHANISTIC_ASSAYS[part.toLowerCase()] ?? mechanisticTagText(part)).join('; ');
+}
+
+/* Observations that differ only in their result (e.g. one binding constant per temperature) share one card. */
+function mechanisticCards(rows) {
+  const cards = new Map();
+  for (const row of rows) {
+    const key = [row.OBMD_ID, row.DOI, row.Molecular_entity, row.Target_assignment, mechanisticAssay(row),
+      row.Cell_line, row.Assay_context, row.Formulation, row.Measured_form, row.Species].join('\u0000');
+    if (!cards.has(key)) cards.set(key, []);
+    cards.get(key).push(row);
+  }
+  return [...cards.values()];
+}
+
+const MECHANISTIC_MATERIALS = {
+  intact_cells: 'intact cells', cell_lysate: 'cell lysate', nuclear_extract: 'nuclear extract',
+  cell_lysate_or_cell_assay: 'cells or cell lysate', tumor_tissue: 'tumor tissue', purified_system: 'purified system',
+};
+
+function mechanisticCard(rows, showCompound, id) {
+  const [row] = rows;
+  const cellLine = row.Cell_line_display || row.Cell_line;
+  /* As in the other study tables: no source on a paper page, the DOI on a compound page unless a paper heading already names it. */
+  const source = row.paperCompound || !showCompound ? '' : doi(canonicalPaperDoi(row.DOI));
+  const capital = text => text ? text[0].toUpperCase() + text.slice(1) : '';
+  const material = capital(String(row.Assay_context ?? '').split(';').map(part => MECHANISTIC_MATERIALS[part.trim()]).filter(Boolean).join(' and '));
+  const form = row.Measured_form?.startsWith('binding site: ')
+    ? `Binding site: ${row.Measured_form.slice(14)}` : row.Measured_form ? `Measured: ${row.Measured_form}` : '';
+  const formulation = row.Formulation && row.Formulation !== 'free complex' ? row.Formulation : '';
+  const sameConditions = new Set(rows.map(mechanisticConditions)).size === 1;
+  const results = rows.map(r => {
+    const value = mechanisticValue(r);
+    const conditions = !sameConditions ? mechanisticConditions(r) : '';
+    return `<p>${esc(r.Observed_effect)}${value ? ` <span class="mechanistic-value">${value}</span>` : ''}${conditions ? `<span class="mechanistic-conditions">${conditions}</span>` : ''}</p>`;
+  }).join('');
+  const shared = sameConditions ? mechanisticConditions(row) : '';
+  const assignment = row.Target_assignment;
+  return `<li class="mechanistic-observation" id="${id}">
+    <div class="mechanistic-subject">
+      <strong>${esc(row.Molecular_entity)}</strong>
+      ${row.Gene_symbol && row.Gene_symbol.toLowerCase() !== row.Molecular_entity.toLowerCase() ? `<small>${esc(row.Gene_symbol)}</small>` : ''}
+      <span class="mechanistic-directions">${mechanisticDirections(rows)}</span>
+      ${showCompound && row.paperCompound ? `<span>${studyNameCell(row)}</span>` : ''}
+    </div>
+    <div class="mechanistic-result">
+      ${results}
+      ${shared ? `<div class="mechanistic-conditions">${shared}</div>` : ''}
+      <div class="mechanistic-assay"><strong>Method</strong> ${esc(mechanisticAssay(row) || 'Unavailable in this record')}</div>
+      <div class="mechanistic-meta">
+        <span title="${esc(MECHANISTIC_DEFINITIONS[assignment] ?? '')}">${esc(mechanisticAssignment(assignment))}</span>
+        ${material ? `<span>${esc(material)}</span>` : ''}
+        ${row.Species ? `<span>${esc(row.Species)}</span>` : ''}
+        ${cellLine ? `<span>${esc(cellLine)}</span>` : ''}
+        ${form ? `<span>${esc(form)}</span>` : ''}
+        ${formulation ? `<span>${esc(capital(formulation))}</span>` : ''}
+        ${source}
+      </div>
+    </div>
+  </li>`;
+}
+
+function mechanisticEvidenceSection() {
+  return `<section class="sec" id="mechanistic">
+    ${studyHeading(sectionIcon('mechanistic') + MECHANISTIC_TITLE)}
+    <div class="record-controls mechanistic-controls">
+      <label>Biomolecule or gene <input type="search" id="mechanistic-search" placeholder="e.g. GPX4" spellcheck="false"></label>
+      <label id="mechanistic-cell-control" hidden>Cell line <select id="mechanistic-cell-line">
+        <option value="">All cell lines</option>
+      </select></label>
+      <span id="mechanistic-count" role="status"></span>
+    </div>
+    <div class="mechanistic-types">
+      <div class="chips" id="mechanistic-type" role="group" aria-label="Evidence type"></div>
+      <details class="mechanistic-legend"><summary>What the evidence types mean</summary>
+        <p>Types describe what was measured. They are not ranked by strength.</p>
+        <dl id="mechanistic-legend"></dl>
+      </details>
+    </div>
+    <div id="mechanistic-matrix"></div>
+    <p class="sub" id="mechanistic-empty" hidden>No observations match these filters.</p>
+    <div class="dtab mechanistic-list" id="mechanistic-observations" tabindex="0" role="region" aria-label="Mechanistic observations"></div>
+  </section>`;
+}
+
+const MECHANISTIC_MATRIX_ORDER = ['increase', 'decrease', 'inhibition', 'binding', 'stabilization', 'modifies_sensitivity', 'change_unspecified', 'no_effect'];
+const MECHANISTIC_MATRIX_OPEN = 30;
+
+/* Target × compound overview: each cell summarises the reported directions and opens the first matching card. */
+/* Matrix columns: compounds on a paper page, papers on a compound page. */
+const MECHANISTIC_BY_COMPOUND = {
+  key: row => row.OBMD_ID,
+  label: row => studyName(row),
+  href: row => `#/c/${row.OBMD_ID}`,
+  title: row => studyName(row),
+  note: row => row.paperCompound?.approved ? 'approved drug' : '',
+  noun: 'compound',
+};
+
+const MECHANISTIC_BY_PAPER = {
+  key: row => row.DOI,
+  label: row => canonicalPaperDoi(row.DOI),
+  href: row => `#/paper/${encodeURIComponent(row.DOI)}`,
+  title: row => PM[row.DOI]?.t ?? row.DOI,
+  note: row => row.Abbreviation_in_the_article ? `as ${row.Abbreviation_in_the_article}` : '',
+  noun: 'paper',
+};
+
+function mechanisticMatrix(groups, open, dimension, groupId) {
+  if (!groups.length) return { markup: '' };
+  /* A compound tested as several formulations (free complex, nanoparticle) gets one column per formulation. */
+  const columnKeys = new Map();
+  const columns = [];
+  const columnOf = row => {
+    const key = `${dimension.key(row)}\u0000${row.Formulation ?? ''}`;
+    if (!columnKeys.has(key)) { columnKeys.set(key, columns.length); columns.push(row); }
+    return columnKeys.get(key);
+  };
+  const formulations = new Map();
+  for (const group of groups) for (const card of group) {
+    const [row] = card.rows;
+    if (!formulations.has(dimension.key(row))) formulations.set(dimension.key(row), new Set());
+    formulations.get(dimension.key(row)).add(row.Formulation ?? '');
+  }
+  const entities = new Map();
+  groups.forEach(group => {
+    for (const card of group) {
+      const [row] = card.rows;
+      const column = columnOf(row);
+      const key = row.Molecular_entity.toLowerCase();
+      if (!entities.has(key)) entities.set(key, { row, rank: card.rank, cells: new Map() });
+      const entity = entities.get(key);
+      entity.rank = Math.min(entity.rank, card.rank);
+      if (!entity.cells.has(column)) entity.cells.set(column, []);
+      entity.cells.get(column).push(card);
+    }
+  });
+  const ordered = [...entities.values()].sort((a, b) => b.cells.size - a.cells.size || a.rank - b.rank
+    || a.row.Molecular_entity.localeCompare(b.row.Molecular_entity, 'en', { numeric: true }));
+  const cell = (entity, column) => {
+    const cards = entity.cells.get(column);
+    if (!cards) return `<td class="mechanistic-matrix-empty" title="Not recorded for this ${dimension.noun}"></td>`;
+    const rows = cards.flatMap(card => card.rows);
+    const kinds = [...new Set(rows.flatMap(row => String(row.Effect_direction ?? '').split(';').map(part => part.trim()).filter(Boolean)))]
+      .sort((a, b) => MECHANISTIC_MATRIX_ORDER.indexOf(a) - MECHANISTIC_MATRIX_ORDER.indexOf(b));
+    const symbols = [...new Set(kinds.map(kind => MECHANISTIC_DIRECTIONS[kind]?.[0] ?? '~'))].join('');
+    const words = kinds.map(kind => MECHANISTIC_DIRECTIONS[kind]?.[1] ?? mechanisticTagText(kind)).join(', ');
+    const header = columns[column];
+    const name = formulations.get(dimension.key(header)).size > 1 ? `${dimension.label(header)} (${header.Formulation || 'formulation not stated'})` : dimension.label(header);
+    const title = `${name} · ${entity.row.Molecular_entity}: ${words || 'direction not recorded'} · ${rows.length} observation${rows.length === 1 ? '' : 's'}`;
+    const negative = kinds.length > 0 && kinds.every(kind => kind === 'no_effect');
+    return `<td><a href="#" class="mechanistic-matrix-cell${negative ? ' is-negative' : ''}" data-mech-card="${cards[0].id}" title="${esc(title)}" aria-label="${esc(title)}">${esc(symbols || '•')}</a></td>`;
+  };
+  const isOpen = open ?? ordered.length <= MECHANISTIC_MATRIX_OPEN;
+  return { open: isOpen, markup: `<details class="mechanistic-matrix"${isOpen ? ' open' : ''}>
+    <summary>Overview: ${formatCount.format(ordered.length)} biomolecule${ordered.length === 1 ? '' : 's'} × ${formatCount.format(columns.length)} ${dimension.noun}${columns.length === 1 ? '' : 's'}</summary>
+    <div class="mechanistic-matrix-scroll"><table>
+      <thead><tr><th scope="col">Biomolecule</th>${columns.map(row => `<th scope="col"${dimension.noun === 'paper' ? ' class="is-doi"' : ''}><a href="${esc(dimension.href(row))}" data-mech-group="${groupId(dimension.key(row))}" title="${esc(dimension.title(row))}">${esc(dimension.label(row))}</a>${formulations.get(dimension.key(row)).size > 1 ? `<small>${esc(row.Formulation || 'formulation not stated')}</small>` : ''}${dimension.note(row) ? `<small>${esc(dimension.note(row))}</small>` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${ordered.map(entity => `<tr><th scope="row">${esc(entity.row.Molecular_entity)}${entity.row.Gene_symbol && entity.row.Gene_symbol.toLowerCase() !== entity.row.Molecular_entity.toLowerCase() ? ` <small>${esc(entity.row.Gene_symbol)}</small>` : ''}</th>${columns.map((_, column) => cell(entity, column)).join('')}</tr>`).join('')}</tbody>
+    </table></div>
+    <p class="mechanistic-matrix-key">↑ increase · ↓ decrease or inhibition · ⇄ binding · ▲ stabilization · ± sensitivity · ~ change of unstated direction · = no change under the tested conditions. An empty cell means no observation is recorded for that pair. Click a cell to open its record.</p>
+  </details>` };
+}
+
+function bindMechanisticFilters(rows, filters = { query: '', type: '', cellLine: '' }) {
+  const search = $('#mechanistic-search');
+  const types = $('#mechanistic-type');
+  const cellLine = $('#mechanistic-cell-line');
+  const lines = filters.lines ?? mechanisticCellLines(rows);
+  for (const name of lines) cellLine.add(new Option(name, name));
+  $('#mechanistic-cell-control').hidden = !lines.length;
+  const count = $('#mechanistic-count');
+  const empty = $('#mechanistic-empty');
+  const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const list = $('#mechanistic-observations');
+  const onPaper = rows.some(row => row.paperCompound);
+  const dimension = onPaper ? MECHANISTIC_BY_COMPOUND : MECHANISTIC_BY_PAPER;
+  const groupIds = new Map();
+  const groupId = key => {
+    if (!groupIds.has(key)) groupIds.set(key, `mech-group-${groupIds.size}`);
+    return groupIds.get(key);
+  };
+  /* Paper pages always group by compound; a compound page groups by paper only when there are several. */
+  const grouped = onPaper || new Set(rows.map(row => row.DOI)).size > 1;
+  const order = new Map(MECHANISTIC_ORDER.map((type, i) => [type, i]));
+  const rank = row => order.get(row.Target_assignment) ?? order.size;
+  const cards = mechanisticCards(rows).map(cardRows => ({
+    rows: cardRows,
+    rank: Math.min(...cardRows.map(rank)),
+    terms: [normalize(cardRows[0].Molecular_entity), normalize(cardRows[0].Gene_symbol)],
+  })).sort((a, b) => a.rank - b.rank
+    || a.rows[0].Molecular_entity.localeCompare(b.rows[0].Molecular_entity, 'en', { numeric: true }));
+  cards.forEach((card, i) => { card.id = `mech-card-${i}`; });
+  const matrix = $('#mechanistic-matrix');
+  let matrixOpen;
+  const present = Object.keys(MECHANISTIC_ASSIGNMENTS).filter(type => rows.some(row => row.Target_assignment === type));
+  if (filters.type && !present.includes(filters.type)) filters.type = '';
+  const typeCount = type => rows.filter(row => row.Target_assignment === type).length;
+  types.innerHTML = [['', `All · ${formatCount.format(rows.length)}`],
+    ...present.map(type => [type, `${mechanisticAssignment(type)} · ${formatCount.format(typeCount(type))}`])]
+    .map(([type, text]) => `<button type="button" class="chip" data-type="${type}" title="${esc(MECHANISTIC_DEFINITIONS[type] ?? '')}">${esc(text)}</button>`).join('');
+  $('#mechanistic-legend').innerHTML = present
+    .map(type => `<dt>${esc(mechanisticAssignment(type))}</dt><dd>${esc(MECHANISTIC_DEFINITIONS[type] ?? '')}</dd>`).join('');
+  search.value = filters.query;
+  cellLine.value = filters.cellLine;
+  const update = () => {
+    filters.query = search.value;
+    filters.cellLine = cellLine.value;
+    for (const chip of types.children) chip.classList.toggle('on', chip.dataset.type === filters.type);
+    const query = normalize(filters.query);
+    const matches = cards.filter(({ rows: cardRows, terms }) =>
+      (!filters.type || cardRows[0].Target_assignment === filters.type)
+      && (!filters.cellLine || cardRows[0].Cell_lines?.includes(filters.cellLine))
+      && (!query || terms.some(term => term.includes(query))));
+    const groups = new Map();
+    for (const card of matches) {
+      const key = dimension.key(card.rows[0]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(card);
+    }
+    const records = group => group.reduce((sum, card) => sum + card.rows.length, 0);
+    const ordered = [...groups.values()].sort((a, b) =>
+      Number(!!a[0].rows[0].paperCompound?.approved) - Number(!!b[0].rows[0].paperCompound?.approved)
+      || records(b) - records(a) || a[0].rank - b[0].rank);
+    list.innerHTML = ordered.map(group => {
+      const [first] = group[0].rows;
+      const compound = first.paperCompound;
+      const records = group.reduce((sum, card) => sum + card.rows.length, 0);
+      const count = `<span class="muted">${formatCount.format(records)} observation${records === 1 ? '' : 's'}</span>`;
+      const heading = !grouped ? '' : compound ? `<h3 class="mechanistic-group-heading">
+          ${studyNameCell(first)}
+          ${compound.approved ? '<span class="mechanistic-badge">Approved drug</span>' : ''}
+          ${count}
+        </h3>` : `<h3 class="mechanistic-group-heading">
+          <a href="${esc(dimension.href(first))}" title="${esc(dimension.title(first))}">${esc(dimension.label(first))}</a>
+          ${PM[first.DOI]?.j ? `<span class="muted">${esc(PM[first.DOI].j)}</span>` : ''}
+          ${count}
+        </h3>`;
+      return `<section class="mechanistic-group" id="${groupId(dimension.key(first))}">${heading}<ul class="mechanistic-observations">${group.map(card => mechanisticCard(card.rows, !grouped, card.id)).join('')}</ul></section>`;
+    }).join('');
+    {
+      const html = mechanisticMatrix(ordered, matrixOpen, dimension, groupId);
+      matrix.innerHTML = html.markup;
+      matrixOpen ??= html.open;
+      const details = matrix.firstElementChild;
+      if (details) details.ontoggle = () => { matrixOpen = details.open; };
+    }
+    list.hidden = !matches.length;
+    list.scrollTop = 0;
+    const shownRecords = matches.reduce((sum, card) => sum + card.rows.length, 0);
+    count.textContent = `${formatCount.format(shownRecords)} of ${formatCount.format(rows.length)} observations`;
+    empty.hidden = matches.length > 0;
+  };
+  search.oninput = update;
+  cellLine.onchange = update;
+  types.onclick = event => {
+    const chip = event.target.closest('[data-type]');
+    if (!chip) return;
+    filters.type = chip.dataset.type;
+    update();
+  };
+  $('#mechanistic').onclick = event => {
+    const cell = event.target.closest('[data-mech-card]');
+    if (cell) {
+      event.preventDefault();
+      const card = document.getElementById(cell.dataset.mechCard);
+      if (!card) return;
+      /* Two smooth scrolls at once cancel each other in Chromium: move the list instantly, then the page. */
+      list.scrollTop = card.offsetTop - (card.closest('.mechanistic-group')?.querySelector('.mechanistic-group-heading')?.offsetHeight ?? 0) - 4;
+      list.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      card.classList.remove('mechanistic-flash');
+      void card.offsetWidth;
+      card.classList.add('mechanistic-flash');
+      return;
+    }
+    const link = event.target.closest('[data-mech-group]');
+    if (!link) return;
+    const reveal = () => document.getElementById(link.dataset.mechGroup);
+    if (!reveal() && (filters.type || filters.query || filters.cellLine)) {
+      filters.type = ''; filters.cellLine = ''; search.value = ''; cellLine.value = '';
+      update();
+    }
+    const target = reveal();
+    if (!target || !target.querySelector('.mechanistic-group-heading')) return;
+    event.preventDefault();
+    list.scrollTop = target.offsetTop;
+    list.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  update();
+}
+
+function studySectionMarkup({ dark, light, inVivo, logp, solubility, mechanistic }) {
   return `${dark.length ? cytotoxicitySection('ic', 'Cytotoxicity', 'in the dark', 'var(--accent2)', dark.some(r => r.comparison && ic50Term(r.comparison.value, r.comparison.numeric).value > 0)) : ''}
   ${light.length ? cytotoxicitySection('photo', PHOTO_LABEL, 'under irradiation', '#ffd166') : ''}
   ${inVivo ? ivSection() : ''}
   ${logp.length ? `<section class="sec" id="lp">${studyHeading(sectionIcon('lp') + 'Lipophilicity')}<p class="sub">${logp.length} experimental measurement${logp.length === 1 ? '' : 's'} from ${datasetPaperLink('MetalLipoDB')}. Hover over a point for conditions and source.</p><div id="lpPlot"></div><div class="dtab record-table lp-table" id="lpTab"></div></section>` : ''}
-  ${solubility.length ? solubilitySection(solubility) : ''}`;
+  ${solubility.length ? solubilitySection(solubility) : ''}
+  ${mechanistic.length ? mechanisticEvidenceSection() : ''}`;
 }
 
-function fillStudySections({ c, dark, light, inVivo, logp, solubility }, scope, meltingPoints) {
+function fillStudySections({ c, dark, light, inVivo, logp, solubility, mechanistic }, scope, meltingPoints, mechanisticFilters) {
   if (dark.length) showCytotoxicity(dark, false, c.id, scope);
   if (light.length) showCytotoxicity(light, true, c.id, scope);
   if (inVivo) fillIV(c, scope);
   if (logp.length) showLipophilicity(logp, scope, c.id);
   if (solubility.length) setRecordCSV($('#solubility .dtab'), `${scope}-solubility`, solubility, c.id);
   if (meltingPoints.length) setRecordCSV($('#mp .dtab'), `${scope}-melting-point`, meltingPoints, c.id);
+  if (mechanistic.length) bindMechanisticFilters(mechanistic, mechanisticFilters);
 }
 
 function ionFormula(formula) {
@@ -2539,12 +2967,12 @@ async function compoundPage(id) {
   if (!s) { app.innerHTML = `<p class="empty">${esc(id)} not found</p>`; return; }
   app.innerHTML = `<p class="empty">Loading ${id}…</p>`;
   const loading = app.firstElementChild;
-  const c = await loadCompound(id);
+  const [c, { rows: mechanistic }] = await Promise.all([loadCompound(id), loadMechanisticEvidence('compounds', id)]);
   if (!loading.isConnected) return;
   scrollTo(0, 0);
   const n = k => c[k]?.length || 0;
   const paperCount = c.dois.length;
-  const data = studyData(c);
+  const data = studyData(c, mechanistic);
   const meltingPoints = c.melting_points ?? [];
   const sections = [...data.sections];
   if (meltingPoints.length) sections.push(['mp', 'Melting Point']);
@@ -2590,6 +3018,7 @@ async function compoundPage(id) {
           const target = DATA_SECTIONS[kind];
           return count ? `<button type="button" class="pill on" data-to="${target}">${dataIcon(kind)}${text} · ${count}</button>` : `<span class="pill">${dataIcon(kind)}${text}</span>`;
         }).join('')}
+        ${mechanistic.length ? `<button type="button" class="pill on" data-to="#mechanistic">${sectionIcon('mechanistic')}${MECHANISTIC_TITLE} · ${mechanistic.length}</button>` : ''}
         ${meltingPoints.length ? `<button type="button" class="pill on" data-to="#mp">${dataIcon('mp')}Melting Point</button>` : ''}
         <button type="button" class="pill on" data-to="#lit" title="See literature">${paperCount} paper${paperCount === 1 ? '' : 's'}</button></div></dd>
       </dl>

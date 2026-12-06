@@ -414,6 +414,66 @@ nav a.on{color:var(--text)}
 .dtab th{position:sticky;top:0;background:var(--card);color:var(--muted);font-weight:600;cursor:pointer;user-select:none}
 .mp-table th{cursor:default}
 .mp-table td:nth-child(n+3){white-space:normal;overflow-wrap:anywhere}
+.mechanistic-observations{list-style:none;padding:0;margin:0}
+.mechanistic-list{position:relative;padding:0 12px}
+.mechanistic-observation:first-child{border-top:0}
+.mechanistic-observation{display:grid;grid-template-columns:minmax(8rem,22%) minmax(0,1fr);gap:8px 18px;padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.mechanistic-subject{display:grid;align-content:start;gap:3px}
+.mechanistic-subject small,.mechanistic-meta{font-size:12px;color:var(--muted)}
+.mechanistic-subject a,.mechanistic-subject .study-compound-id{font-size:12px}
+.mechanistic-result p{font-size:14px;line-height:1.45;margin:0 0 4px}
+.mechanistic-assay{margin:0 0 5px;font-size:13px;line-height:1.45}
+.mechanistic-assay strong{margin-inline-end:4px;color:var(--muted)}
+.mechanistic-value{font-weight:600}
+.mechanistic-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
+.mechanistic-meta summary{cursor:pointer}
+.mechanistic-meta details span{display:block;margin-top:3px}
+.mechanistic-group-heading{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0 -12px;padding:10px 12px;font-size:17px;font-weight:700;background:color-mix(in srgb,var(--accent2) 12%,var(--card));border-bottom:1px solid color-mix(in srgb,var(--accent2) 35%,var(--line));box-shadow:inset 3px 0 var(--accent2)}
+.mechanistic-group+.mechanistic-group .mechanistic-group-heading{border-top:1px solid color-mix(in srgb,var(--accent2) 35%,var(--line))}
+.mechanistic-group-heading a{text-decoration:none}
+.mechanistic-group-heading a:hover{text-decoration:underline}
+.mechanistic-group-heading .study-compound-id,.mechanistic-group-heading .muted{font-size:12.5px;font-weight:500;color:var(--muted)}
+.mechanistic-group .mechanistic-observation:first-child{border-top:0}
+.mechanistic-badge{font:600 11px Inter,system-ui,sans-serif;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.mechanistic-directions{display:flex;flex-wrap:wrap;gap:4px}
+.mechanistic-direction{font-size:12px;font-weight:600;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent2) 12%,transparent);color:var(--text);white-space:nowrap}
+.mechanistic-direction.direction-no_effect{background:none;border:1px dashed var(--line);color:var(--muted)}
+.mechanistic-result p+p{margin-top:6px}
+.mechanistic-conditions{display:block;font-size:12.5px;color:var(--muted);margin:1px 0 4px}
+.mechanistic-value{white-space:nowrap}
+.mechanistic-types{display:grid;gap:6px;margin-top:10px}
+.mechanistic-types .chip{font:600 12px Inter,system-ui,sans-serif}
+.mechanistic-legend{font-size:13px;color:var(--muted)}
+.mechanistic-legend summary{cursor:pointer;width:max-content}
+.mechanistic-legend p{margin:6px 0}
+.mechanistic-legend dl{display:grid;grid-template-columns:max-content 1fr;gap:3px 12px;margin:0}
+.mechanistic-legend dt{font-weight:600;color:var(--text)}
+.mechanistic-legend dd{margin:0}
+.mechanistic-matrix{margin-top:12px}
+.mechanistic-matrix>summary{cursor:pointer;font-weight:600;font-size:14px;width:max-content}
+.mechanistic-matrix-scroll{overflow:auto;max-width:100%;margin-top:8px;border:1px solid var(--line);border-radius:12px}
+.mechanistic-matrix table{border-collapse:collapse;font-size:13px}
+.mechanistic-matrix th,.mechanistic-matrix td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:center}
+.mechanistic-matrix thead th{position:sticky;top:0;background:var(--card);font-weight:600;vertical-align:bottom;max-width:9rem;overflow-wrap:anywhere}
+.mechanistic-matrix thead th.is-doi{max-width:none;white-space:nowrap}
+.mechanistic-matrix thead th small{display:block;font-weight:400;color:var(--muted);font-size:11px}
+.mechanistic-matrix tbody th{position:sticky;left:0;background:var(--card);text-align:left;font-weight:500;white-space:nowrap;z-index:1}
+.mechanistic-matrix thead th:first-child{left:0;z-index:2;text-align:left;color:var(--muted)}
+.mechanistic-matrix tbody th small{color:var(--muted);font-size:11px}
+.mechanistic-matrix tbody tr:last-child>*{border-bottom:0}
+.mechanistic-matrix-cell{display:inline-block;min-width:2.2em;padding:1px 6px;border-radius:6px;font-weight:700;text-decoration:none;color:var(--text);background:color-mix(in srgb,var(--accent2) 14%,transparent)}
+.mechanistic-matrix-cell:hover{background:color-mix(in srgb,var(--accent2) 30%,transparent)}
+.mechanistic-matrix-cell.is-negative{background:none;border:1px dashed var(--line);color:var(--muted)}
+.mechanistic-matrix-key{font-size:12px;color:var(--muted);margin:6px 0 0}
+@keyframes mechanistic-flash{from{background:color-mix(in srgb,var(--accent2) 22%,transparent)}to{background:transparent}}
+.mechanistic-flash{animation:mechanistic-flash 1.6s ease-out}
+@media (max-width:560px){
+  .mechanistic-observation{grid-template-columns:1fr;gap:4px}
+  .mechanistic-subject{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+}
+.mechanistic-controls label{flex-wrap:wrap}
+.mechanistic-controls label[hidden]{display:none}
+.mechanistic-controls input{border:1px solid var(--line);border-radius:8px;min-height:32px;max-width:100%;padding:5px 8px;background:var(--bg2);color:var(--text);font:inherit}
 .dtab td.num{font-family:"JetBrains Mono",monospace;text-align:right}
 .dtab .ic-comparison{margin-top:3px;color:var(--muted);font-size:.9em}
 .dtab tr:hover td{background:var(--bg2)}
