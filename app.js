@@ -421,7 +421,7 @@ const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
 const structureUrl = id => `s/${id}.svg?v=c9784dc3a987`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
-const metalsOf = m => String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean);
+const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
 function card(c, o = {}) {
   const s = [];
@@ -1522,7 +1522,7 @@ function catalog(q) {
       if (!weightOK || !logpOK || !meltingOK || !publicationOK) continue;
       if (nucleiOK && compositionOK) {
         if (scaffoldOK) addCount(metals, 'All');
-        for (const element of new Set(elements)) {
+        for (const element of elements) {
           // Switching metals clears oxidation and any incompatible scaffold.
           if ((element !== st.metal || oxOK) && (element !== scaffoldMetal || scaffoldOK)) addCount(metals, element);
         }
