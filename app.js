@@ -47,22 +47,26 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=acf216752eaf`);
+  const response = await fetch(`c/${id}.json?v=46b22e75106e`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
 
 let mechanisticEvidenceLoading;
-async function loadMechanisticEvidence(scope, key) {
-  if (!localOrcid) return { rows: [] };
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=14').then(response => {
+function loadMechanisticData() {
+  if (!localOrcid) return null;
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=19').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
     mechanisticEvidenceLoading = undefined;
     return null;
   });
-  const data = await mechanisticEvidenceLoading;
+  return mechanisticEvidenceLoading;
+}
+
+async function loadMechanisticEvidence(scope, key) {
+  const data = await loadMechanisticData();
   return { rows: (data?.[scope][key] ?? []).map(i => data.rows[i]) };
 }
 
@@ -419,7 +423,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=c9784dc3a987`;
+const structureUrl = id => `s/${id}.svg?v=c146026abab5`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
@@ -477,7 +481,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=7bce12915f3e').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=531fb3c1575c').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=a59a3a03d0c6').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=7ed944b143b9').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -490,7 +494,12 @@ async function route() {
     if (canonical !== source) history.replaceState(null, '', `#/paper/${encodeURIComponent(canonical)}${qs ? '?' + qs : ''}`);
     return paperPage(canonical);
   }
-  if (path === '/compounds') return catalog(q);
+  if (path === '/compounds') {
+    const hash = location.hash;
+    const mechanistic = await loadMechanisticData();
+    if (location.hash === hash) return catalog(q, mechanistic);
+    return;
+  }
   if (path === '/data') return dataPage();
   if (path === '/account') return accountPage();
   if (path === '/related-research') return relatedResearchPage();
@@ -586,7 +595,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=0a70830f532f').then(r => r.json());
+    LIG = await fetch('ligands.json?v=3b9a4f5e137f').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -608,7 +617,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=ded1118b02ea').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=13ae79b22d26').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -616,7 +625,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=e4b0b5317584').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=2b8973e36e36').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -773,13 +782,12 @@ const STRUCTURE_MODES = [
 ];
 const isComplexMode = mode => mode === 'complex' || mode === 'core';
 const VISIBLE_SCAFFOLDS = 3;
-const FILTER_KIND = { ...KIND, efficacy: 'in vivo', ic50: 'IC₅₀', photo: PHOTO_SHORT_LABEL, mp: 'MP' };
+const FILTER_KIND = { ...KIND, efficacy: 'in vivo', ic50: 'IC₅₀', photo: PHOTO_SHORT_LABEL, mp: 'MP', mechanistic: 'Mechanistic' };
 const FILTER_DATA_ORDER = [...COMPOUND_DATA_ORDER, 'mp'];
 const FILTER_TITLES = { ic50: 'Includes all cellular endpoints with a 50 index', mp: 'Melting Point' };
-function paperDataBadges(doi) {
-  const kinds = IDX.paper_data?.[doi];
+function paperDataBadges(doi, kinds = IDX.paper_data?.[doi]) {
   if (!kinds?.length) return '';
-  return `<span class="mini-stats">${FILTER_DATA_ORDER.filter(kind => kinds.includes(kind)).map(kind => {
+  return `<span class="mini-stats">${[...FILTER_DATA_ORDER, 'mechanistic'].filter(kind => kinds.includes(kind)).map(kind => {
     const color = kind === 'ic50' || kind === 'photo' ? ' ic' : kind === 'logp' ? ' lp' : IV.includes(kind) ? ' iv' : '';
     const title = kind === 'ic50' ? 'Cytotoxicity' : FILTER_KIND[kind];
     return `<span class="ms${color}">${dataIcon(kind)}${title}</span>`;
@@ -898,7 +906,7 @@ function catalogICMatch(measurements, lineNames) {
     ${context.length ? `<span>${esc(context.join(' · '))}</span>` : ''}
     <small>${counts.join(' · ')}</small></div>`;
 }
-function catalogContext(q, index, metadata) {
+function catalogContext(q, index, metadata, mechanistic) {
   const C = index.compounds, LN = index.lines, ORG = index.organ;
   const requestedMode = q.get('mode');
   const requestedThreshold = Number(q.get('thr'));
@@ -990,13 +998,14 @@ function catalogContext(q, index, metadata) {
     pubYear: yearFrom === null && yearTo === null && PUBLICATION_PERIODS.some(([id]) => id === requestedPeriod)
       ? requestedPeriod : '',
     yearFrom, yearTo, journal: journalNames.has(requestedJournal) ? requestedJournal : '',
-    has: new Set(requestedData.filter(k => Object.hasOwn(FILTER_KIND, k) || Object.hasOwn(CLINICAL_FILTERS, k))),
+    has: new Set(requestedData.filter(k => k === 'mechanistic' ? localOrcid
+      : Object.hasOwn(FILTER_KIND, k) || Object.hasOwn(CLINICAL_FILTERS, k))),
     tissue: Object.values(ORG).includes(tissue) ? tissue : '',
     line: line >= 0 ? String(line) : '',
     time: Number.isFinite(time) && time > 0 ? String(time) : '',
     icRange: lo === null && hi === null && IC50_RANGES.some(([id]) => id === requestedICRange) ? requestedICRange : '',
     lo, hi };
-  return { index, metadata, C, LN, ORG, CS, publicationsByCompound, journalNames, paperEntries, journalKey,
+  return { index, metadata, C, LN, ORG, CS, publicationsByCompound, journalNames, paperEntries, journalKey, mechanistic,
     metalCounts, oxOptions, requestedSort, requestedPaperSort, st };
 }
 
@@ -1006,13 +1015,14 @@ const hasICFilter = st => st.tissue || st.line !== '' || st.time || st.icRange |
 const icInRange = (st, value, range) => st.icRange
   ? st.icRange === (range ?? rangeFor(value, IC50_RANGES))
   : (st.lo == null || value >= st.lo) && (st.hi == null || value <= st.hi);
-const hasData = (c, k) => {
+const hasData = (c, k, mechanistic) => {
   if (k === 'approved') return APPROVAL_KINDS.some(kind => c.clinical?.[kind]);
   if (k === 'ic50') return Object.entries(cytoCounts(c)).some(([type, count]) => count > 0 && isCellular50(type));
+  if (k === 'mechanistic') return Boolean(mechanistic?.compounds?.[c.id]?.length);
   return c.k[k] || c.clinical?.[k];
 };
 
-function catalogCriteria({ index, metadata, st, CS, publicationsByCompound, journalKey, LN, ORG }) {
+function catalogCriteria({ index, metadata, st, CS, publicationsByCompound, journalKey, LN, ORG, mechanistic }) {
   const t = st.q.trim().toLowerCase();
   const paperDoi = paperDoiForQuery(t, index);
   const paperIds = paperDoi ? new Set(index.papers[paperDoi]) : null;
@@ -1032,7 +1042,7 @@ function catalogCriteria({ index, metadata, st, CS, publicationsByCompound, jour
   const assayOK = (line, time, value) => (!st.tissue || ORG[line] === st.tissue)
     && (st.line === '' || LN[st.line] === line) && (!st.time || String(time) === st.time) && icInRange(st, value);
   const required = [...st.has];
-  const baseOK = c => (!CS.res || CS.res.ids.has(c.id)) && required.every(k => hasData(c, k))
+  const baseOK = c => (!CS.res || CS.res.ids.has(c.id)) && required.every(k => hasData(c, k, mechanistic))
     && (!t || label(c).toLowerCase().includes(t) || c.id.toLowerCase().includes(t)
       || c.n.some(name => name.toLowerCase().includes(t)) || paperIds?.has(c.id));
 
@@ -1064,10 +1074,11 @@ function catalogCriteria({ index, metadata, st, CS, publicationsByCompound, jour
   return { paperDoi, customYears, matchesCustomYear, matchesPublicationYear, matchesPaperQuery, assayOK, baseOK, facets };
 }
 
-function catalog(q) {
-  const context = catalogContext(q, IDX, PM);
+function catalog(q, mechanistic) {
+  const context = catalogContext(q, IDX, PM, mechanistic);
   const { C, LN, ORG, CS, publicationsByCompound, journalNames, paperEntries, metalCounts, oxOptions,
     requestedSort, requestedPaperSort, st } = context;
+  const dataKinds = localOrcid ? [...FILTER_DATA_ORDER, 'mechanistic'] : FILTER_DATA_ORDER;
   if (cachedStructureSearch?.smi === CS.smi && cachedStructureSearch.mode === CS.mode && cachedStructureSearch.thr === CS.thr) {
     CS.res = cachedStructureSearch.res;
   }
@@ -1132,7 +1143,8 @@ function catalog(q) {
       ${countedFilter('fnuclearity', 'Nuclearity')}
       ${countedFilter('fcomposition', 'Metal composition')}
       <p class="flab">Has data</p>
-      <div class="chips has" id="hchips">${FILTER_DATA_ORDER.map(k => `<button class="chip ${st.has.has(k) ? 'on' : ''}" data-k="${k}" aria-pressed="${st.has.has(k)}"${FILTER_TITLES[k] ? ` title="${FILTER_TITLES[k]}"` : ''}><span class="facet-label">${dataIcon(k)}${esc(FILTER_KIND[k])}</span> <span class="facet-count"></span></button>`).join('')}</div>
+      <div class="chips has" id="hchips">${dataKinds.map(k => `<button type="button" class="chip ${st.has.has(k) ? 'on' : ''}" data-k="${k}" aria-pressed="${st.has.has(k)}"${FILTER_TITLES[k] ? ` title="${FILTER_TITLES[k]}"` : ''}><span class="facet-label">${dataIcon(k)}${esc(FILTER_KIND[k])}</span> <span class="facet-count"></span></button>`).join('')}</div>
+      ${localOrcid && !mechanistic ? '<p class="smsg" role="status">Mechanistic evidence could not be loaded.</p>' : ''}
       <p class="flab" id="clinicalFilterLabel">Clinical status</p>
       <div class="chips has" id="clinicalFilters" role="group" aria-labelledby="clinicalFilterLabel">${Object.entries(CLINICAL_FILTERS).map(([k, name]) => `<button type="button" class="chip ${st.has.has(k) ? 'on' : ''}" data-k="${k}" aria-pressed="${st.has.has(k)}"${k === 'approved' ? ' title="Approved in any country"' : ''}><span class="facet-label">${dataIcon(k)}${name}</span> <span class="facet-count"></span></button>`).join('')}</div>
       <p class="flab">Cytotoxicity</p>
@@ -1604,7 +1616,7 @@ function catalog(q) {
     for (const button of dataButtons) {
       const kind = button.dataset.k;
       const selected = st.has.has(kind);
-      const count = selected ? rows.length : rows.filter(c => hasData(c, kind)).length;
+      const count = selected ? rows.length : rows.filter(c => hasData(c, kind, mechanistic)).length;
       setChipCount(button, count);
       button.classList.toggle('on', selected);
       button.setAttribute('aria-pressed', selected);
@@ -2184,7 +2196,7 @@ function showPaperData(container, compounds, source, incomplete, { rows: mechani
       .filter(r => matchesPaper(r, doiKey))
       .map(r => ({ ...r, paperCompound: { id: c.id, name: label(c) } }))]));
     const name = Object.values(rows).flat().find(r => r.Abbreviation_in_the_article || r.abbreviation_in_the_article);
-    const meltingPoints = (c.melting_points ?? [])
+    const meltingPoints = distinctMeltingPoints(c.melting_points ?? [])
       .filter(row => row.source && canonicalPaperDoi(row.source.trim().toLowerCase()) === doiKey)
       .map(row => ({ ...row, paperCompound: { id: c.id, name: label(c) } }));
     const evidence = mechanistic.filter(row => row.OBMD_ID === c.id)
@@ -2578,6 +2590,7 @@ function mechanisticNumber(value) {
 function mechanisticValue(row) {
   if (!row.Value || row.Observed_effect?.includes(row.Value)) return '';
   const number = mechanisticNumber(row.Value) + (row.Error ? ` ± ${mechanisticNumber(row.Error)}` : '');
+  if (row.Endpoint === 'percent_positive_cells') return `${number}% ${row.Population ? `of ${esc(row.Population)} ` : ''}positive`;
   if (MECHANISTIC_PERCENT[row.Endpoint]) return `${number}% ${MECHANISTIC_PERCENT[row.Endpoint]}`;
   const unit = row.Unit ? ` ${mechanisticUnits(row.Unit).replace(/\^-(\d+)/, '<sup>−$1</sup>')}` : '';
   const endpoint = MECHANISTIC_ENDPOINTS[row.Endpoint] ?? esc(mechanisticTagText(row.Endpoint));
@@ -2618,6 +2631,8 @@ function mechanisticCards(rows) {
 const MECHANISTIC_MATERIALS = {
   intact_cells: 'intact cells', cell_lysate: 'cell lysate', nuclear_extract: 'nuclear extract',
   cell_lysate_or_cell_assay: 'cells or cell lysate', tumor_tissue: 'tumor tissue', purified_system: 'purified system',
+  serum_or_plasma: 'serum or plasma', nontumor_tissue: 'non-tumor tissue',
+  culture_medium: 'culture medium', whole_organism: 'whole organism', microsomal_fraction: 'microsomal fraction',
 };
 
 function mechanisticCard(rows, showCompound, id) {
@@ -2724,6 +2739,12 @@ function mechanisticMatrix(groups, open, dimension, groupId) {
     if (!formulations.has(dimension.key(row))) formulations.set(dimension.key(row), new Set());
     formulations.get(dimension.key(row)).add(row.Formulation ?? '');
   }
+  /* Name the formulation whenever it is not the plain complex, or when one column key has several. */
+  const formulationOf = row => {
+    const form = row.Formulation ?? '';
+    if (formulations.get(dimension.key(row)).size > 1) return form || 'formulation not stated';
+    return form && form !== 'free complex' ? form : '';
+  };
   const entities = new Map();
   groups.forEach(group => {
     for (const card of group) {
@@ -2748,7 +2769,7 @@ function mechanisticMatrix(groups, open, dimension, groupId) {
     const symbols = [...new Set(kinds.map(kind => MECHANISTIC_DIRECTIONS[kind]?.[0] ?? '~'))].join('');
     const words = kinds.map(kind => MECHANISTIC_DIRECTIONS[kind]?.[1] ?? mechanisticTagText(kind)).join(', ');
     const header = columns[column];
-    const name = formulations.get(dimension.key(header)).size > 1 ? `${dimension.label(header)} (${header.Formulation || 'formulation not stated'})` : dimension.label(header);
+    const name = formulationOf(header) ? `${dimension.label(header)} (${formulationOf(header)})` : dimension.label(header);
     const title = `${name} · ${entity.row.Molecular_entity}: ${words || 'direction not recorded'} · ${rows.length} observation${rows.length === 1 ? '' : 's'}`;
     const negative = kinds.length > 0 && kinds.every(kind => kind === 'no_effect');
     return `<td><a href="#" class="mechanistic-matrix-cell${negative ? ' is-negative' : ''}" data-mech-card="${cards[0].id}" title="${esc(title)}" aria-label="${esc(title)}">${esc(symbols || '•')}</a></td>`;
@@ -2757,7 +2778,7 @@ function mechanisticMatrix(groups, open, dimension, groupId) {
   return { open: isOpen, markup: `<details class="mechanistic-matrix"${isOpen ? ' open' : ''}>
     <summary>Overview: ${formatCount.format(ordered.length)} biomolecule${ordered.length === 1 ? '' : 's'} × ${formatCount.format(columns.length)} ${dimension.noun}${columns.length === 1 ? '' : 's'}</summary>
     <div class="mechanistic-matrix-scroll"><table>
-      <thead><tr><th scope="col">Biomolecule</th>${columns.map(row => `<th scope="col"${dimension.noun === 'paper' ? ' class="is-doi"' : ''}><a href="${esc(dimension.href(row))}" data-mech-group="${groupId(dimension.key(row))}" title="${esc(dimension.title(row))}">${esc(dimension.label(row))}</a>${formulations.get(dimension.key(row)).size > 1 ? `<small>${esc(row.Formulation || 'formulation not stated')}</small>` : ''}${dimension.note(row) ? `<small>${esc(dimension.note(row))}</small>` : ''}</th>`).join('')}</tr></thead>
+      <thead><tr><th scope="col">Biomolecule</th>${columns.map(row => `<th scope="col"${dimension.noun === 'paper' ? ' class="is-doi"' : ''}><a href="${esc(dimension.href(row))}" data-mech-group="${groupId(dimension.key(row))}" title="${esc(dimension.title(row))}">${esc(dimension.label(row))}</a>${[dimension.note(row), formulationOf(row)].some(Boolean) ? `<small>${esc([dimension.note(row), formulationOf(row)].filter(Boolean).join(' · '))}</small>` : ''}</th>`).join('')}</tr></thead>
       <tbody>${ordered.map(entity => `<tr><th scope="row">${esc(entity.row.Molecular_entity)}${entity.row.Gene_symbol && entity.row.Gene_symbol.toLowerCase() !== entity.row.Molecular_entity.toLowerCase() ? ` <small>${esc(entity.row.Gene_symbol)}</small>` : ''}</th>${columns.map((_, column) => cell(entity, column)).join('')}</tr>`).join('')}</tbody>
     </table></div>
     <p class="mechanistic-matrix-key">↑ increase · ↓ decrease or inhibition · ⇄ binding · ▲ stabilization · ± sensitivity · ~ change of unstated direction · = no change under the tested conditions. An empty cell means no observation is recorded for that pair. Click a cell to open its record.</p>
@@ -2920,6 +2941,19 @@ function ionFormula(formula) {
   return `${atoms}<sup>${magnitude === '1' ? '' : magnitude}${sign === '-' ? '−' : '+'}</sup>`;
 }
 
+function distinctMeltingPoints(rows) {
+  const key = row => JSON.stringify([canonicalPaperDoi(row.source), row.temperature_c, row.event, row.Counterion ?? '']);
+  const hasProvenance = row => Boolean(row.source_page?.trim() || row.notes?.trim());
+  const documented = new Map();
+  for (const row of rows) {
+    if (!row.source || !hasProvenance(row)) continue;
+    const id = key(row);
+    documented.set(id, (documented.get(id) ?? 0) + 1);
+  }
+  // Keep the cited measurement when a legacy import adds the same observation without provenance.
+  return rows.filter(row => !row.source || hasProvenance(row) || documented.get(key(row)) !== 1);
+}
+
 function meltingPointSection(rows, onPaper = false) {
   return `<section class="sec" id="mp">
     ${studyHeading(sectionIcon('mp') + 'Melting Point')}
@@ -2973,7 +3007,7 @@ async function compoundPage(id) {
   const n = k => c[k]?.length || 0;
   const paperCount = c.dois.length;
   const data = studyData(c, mechanistic);
-  const meltingPoints = c.melting_points ?? [];
+  const meltingPoints = distinctMeltingPoints(c.melting_points ?? []);
   const sections = [...data.sections];
   if (meltingPoints.length) sections.push(['mp', 'Melting Point']);
   sections.push(['lit', 'Literature']);
@@ -3044,15 +3078,34 @@ async function compoundPage(id) {
   bindSectionNavigation(app);
   app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard?.writeText(b.dataset.copy); b.textContent = 'copied'; });
   fillStudySections(data, id, meltingPoints);
-  showLiterature(c);
+  showLiterature(data, meltingPoints);
 }
 
-function showLiterature(c) {
+function showLiterature({ c, dark, light, mechanistic }, meltingPoints) {
   const sort = $('#literatureSort');
   const list = $('#lit .lit');
+  const paperKinds = new Map(c.dois.map(doi => [doi, new Set()]));
+  const addKinds = (kind, rows) => {
+    for (const row of rows) {
+      const source = canonicalPaperDoi(String(row.DOI ?? row.doi ?? row.source ?? ''));
+      paperKinds.get(source)?.add(kind);
+    }
+  };
+  for (const kind of Object.keys(KIND)) {
+    if (kind !== 'ic50') addKinds(kind, c[kind] ?? []);
+  }
+  addKinds('ic50', dark);
+  addKinds('photo', light);
+  addKinds('mp', meltingPoints);
+  addKinds('mechanistic', mechanistic);
   const papers = c.dois.map(d => {
-    const kinds = Object.keys(KIND).filter(k => c[k]?.some(r => matchesPaper(r, d))).map(k => KIND[k]);
-    const html = `<a class="row" href="#/paper/${encodeURIComponent(d)}"><span class="pref">${pRef(d, 3)}</span><span>${kinds.join(' · ')} · ${(IDX.papers[d] || []).length} compounds</span></a>`;
+    const count = IDX.papers[d]?.length ?? 0;
+    const html = `<a class="row" href="#/paper/${encodeURIComponent(d)}">
+      <span class="pref">${pRef(d, 3)}</span>
+      <span class="catalog-paper-summary lit-data">${paperDataBadges(d, [...paperKinds.get(d)])}
+        <span class="catalog-paper-count">${formatCount.format(count)} complex${count === 1 ? '' : 'es'}</span>
+      </span>
+    </a>`;
     return { doi: d, dateOrder: paperDateOrder(PM[d]), html };
   });
   if (papers.length) {

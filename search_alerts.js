@@ -141,7 +141,11 @@ function renderSavedSearches() {
 }
 
 async function matchAlertMeasurements(route, measurements, index, metadata, compounds, structureResults) {
-  const context = catalogContext(searchParameters(route), index, metadata);
+  const q = searchParameters(route);
+  const needsMechanistic = q.get('has')?.split(',').includes('mechanistic');
+  const mechanistic = needsMechanistic ? await loadMechanisticData() : null;
+  if (needsMechanistic && !mechanistic) throw new Error('Could not load mechanistic evidence');
+  const context = catalogContext(q, index, metadata, mechanistic);
   const { CS, st } = context;
   if (CS.smi) {
     const key = JSON.stringify([CS.smi, CS.mode, CS.thr]);
@@ -149,7 +153,7 @@ async function matchAlertMeasurements(route, measurements, index, metadata, comp
     CS.res = await structureResults.get(key);
   }
   const { baseOK, facets, matchesPaperQuery, assayOK } = catalogCriteria(context);
-  const requiredKinds = [...st.has].filter(kind => Object.hasOwn(FILTER_KIND, kind));
+  const requiredKinds = [...st.has].filter(kind => kind !== 'mechanistic' && Object.hasOwn(FILTER_KIND, kind));
   const ic = hasICFilter(st);
   const compoundMatches = new Map();
   return measurements.filter(([, compoundId, kind, doi, assay]) => {
