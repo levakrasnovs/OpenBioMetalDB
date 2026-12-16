@@ -47,7 +47,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=46b22e75106e`);
+  const response = await fetch(`c/${id}.json?v=68b2e6948c56`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -55,7 +55,7 @@ async function loadCompound(id) {
 let mechanisticEvidenceLoading;
 function loadMechanisticData() {
   if (!localOrcid) return null;
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=19').then(response => {
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=68b2e6948c56').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
@@ -423,7 +423,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=c146026abab5`;
+const structureUrl = id => `s/${id}.svg?v=68b2e6948c56`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
@@ -481,7 +481,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=a59a3a03d0c6').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=7ed944b143b9').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=68b2e6948c56').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=68b2e6948c56').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -595,7 +595,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=3b9a4f5e137f').then(r => r.json());
+    LIG = await fetch('ligands.json?v=68b2e6948c56').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -617,7 +617,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=13ae79b22d26').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=68b2e6948c56').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -625,7 +625,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=2b8973e36e36').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=68b2e6948c56').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -3729,7 +3729,11 @@ function showEff(c, scope) {
       <select data-filter="${key}"><option value="">${all}</option>
       ${options.map(option => `<option value="${esc(option)}">${esc(option)}</option>`).join('')}</select></label>`).join('') + '<span role="status"></span>';
   }
-  const headers = ['Treatment', 'Model', 'Group size', 'Dose / route', ...(showActivation ? ['Activation'] : []), 'Day', 'TGI by volume, %', 'TGI by weight, %', 'Source'];
+  const showVolumeChange = entries.some(({ e }) => e.TGI_volume_delta != null);
+  const headers = [
+    'Treatment', 'Model', 'Group size', 'Dose / route', ...(showActivation ? ['Activation'] : []),
+    'Day', 'TGI by volume, %', ...(showVolumeChange ? ['TGI by volume change, %'] : []), 'TGI by weight, %', 'Source',
+  ];
   const fields = [
     ['schedule', 'Dosing schedule'], ['dosing_days', 'Dosing days'], ['Dose_umol_kg', 'Dose (µmol/kg)'],
     ['Experiment', 'Experiment'], ['Sex', 'Sex'], ['vehicle', 'Control vehicle'],
@@ -3738,7 +3742,9 @@ function showEff(c, scope) {
     ['TGI_volume_delta', 'TGI by volume change (%)'],
     ['reference_drug', 'Reference drug'], ['reference_SMILES_Complex', 'Reference SMILES'],
     ['reference_dose_mg_kg', 'Reference dose (mg/kg)'],
-    ['reference_TGI_volume', 'Reference TGI by volume (%)'], ['reference_TGI_weight', 'Reference TGI by weight (%)'],
+    ['reference_TGI_volume', 'Reference TGI by volume (%)'],
+    ['reference_TGI_volume_delta', 'Reference TGI by volume change (%)'],
+    ['reference_TGI_weight', 'Reference TGI by weight (%)'],
     ['max_weight_loss_pct', 'Maximum weight loss (%)'], ['drug_related_deaths', 'Drug-related deaths'],
     ['Light_wavelength_nm', 'Wavelength (nm)'], ['Light_dose_J_cm2', 'Light dose (J/cm²)'], ['Light_power_mW', 'Light power (mW)'],
   ];
@@ -3764,7 +3770,8 @@ function showEff(c, scope) {
           `<td class="study-result">${esc(e.Group_size ?? '–')}</td>`,
           `<td>${esc([dose, e.Route].filter(Boolean).join(' · ') || '–')}</td>`,
           ...(showActivation ? [`<td>${esc(activation)}</td>`] : []),
-          ...[e.Timepoint_days, e.TGI_volume, e.TGI_weight].map(value => `<td class="study-result">${esc(value ?? '–')}</td>`),
+          ...[e.Timepoint_days, e.TGI_volume, ...(showVolumeChange ? [e.TGI_volume_delta] : []), e.TGI_weight]
+            .map(value => `<td class="study-result">${esc(value ?? '–')}</td>`),
           `<td>${e.DOI ? doi(e.DOI) : '–'}</td>`,
         ],
         facts: [
