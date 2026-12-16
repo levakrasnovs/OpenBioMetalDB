@@ -61,3 +61,10 @@
 @media(max-width:720px){.ma-map th:first-child{width:125px}.ma-map table{min-width:810px}.ma-tools select{max-width:100%}#ma-total{display:block;margin-left:0;font-size:13px}}
 .ma-swipe{display:none}
 @media(max-width:1010px){.ma-swipe{display:block;color:var(--muted);font-size:12px;margin:6px 0}}
+#ma-compare table{border-spacing:0;border-collapse:separate;white-space:normal;min-width:540px}
+#ma-compare th,#ma-compare td{padding:10px 12px;border-bottom:1px solid var(--line);font-size:14px;line-height:1.45;text-align:left;color:var(--text);font-variant-numeric:tabular-nums}
+#ma-compare th:first-child{width:36%;min-width:135px}
+#ma-compare td:nth-last-child(2){font-weight:600;white-space:nowrap}
+#ma-endpoint{max-width:100%}
+#ma-pt-data td,#ma-pt-data th{padding:10px;font-size:14px;font-variant-numeric:tabular-nums}
+#ma-pt-data th:first-child{min-width:80px;width:100px}

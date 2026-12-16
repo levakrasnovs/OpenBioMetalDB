@@ -47,7 +47,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=7d01d120a3c8`);
+  const response = await fetch(`c/${id}.json?v=2a5d318814be`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -55,7 +55,7 @@ async function loadCompound(id) {
 let mechanisticEvidenceLoading;
 function loadMechanisticData() {
   if (!localOrcid) return null;
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=7d01d120a3c8').then(response => {
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=2a5d318814be').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
@@ -67,6 +67,7 @@ function loadMechanisticData() {
 
 async function loadMechanisticEvidence(scope, key) {
   const data = await loadMechanisticData();
+  if (data) biomolecules.index(data);
   return { rows: (data?.[scope][key] ?? []).map(i => data.rows[i]) };
 }
 
@@ -423,7 +424,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=7d01d120a3c8`;
+const structureUrl = id => `s/${id}.svg?v=2a5d318814be`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
@@ -481,7 +482,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=7d01d120a3c8').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=7d01d120a3c8').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=2a5d318814be').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=2a5d318814be').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -493,6 +494,12 @@ async function route() {
     const canonical = canonicalPaperDoi(source);
     if (canonical !== source) history.replaceState(null, '', `#/paper/${encodeURIComponent(canonical)}${qs ? '?' + qs : ''}`);
     return paperPage(canonical);
+  }
+  if (path === '/biomolecules' && localOrcid) {
+    const hash = location.hash;
+    const data = await loadMechanisticData();
+    if (hash === location.hash) biomolecules.page(data, q);
+    return;
   }
   if (path === '/compounds') {
     const hash = location.hash;
@@ -597,7 +604,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=7d01d120a3c8').then(r => r.json());
+    LIG = await fetch('ligands.json?v=2a5d318814be').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -619,7 +626,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=7d01d120a3c8').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=2a5d318814be').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -627,7 +634,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=7d01d120a3c8').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=2a5d318814be').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -1136,7 +1143,8 @@ function catalog(q, mechanistic) {
       <button type="button" class="btn ghost" id="freset">Reset filters</button>
     </div>
     <aside class="picker" id="catalog-picker">
-      <input id="cq" type="search" placeholder="Name, OBMD ID, DOI…" value="${esc(st.q)}">
+      <input id="cq" type="search" placeholder="${mechanistic ? 'Name, ID, DOI, gene…' : 'Name, OBMD ID, DOI…'}" value="${esc(st.q)}">
+      ${mechanistic ? '<div id="bm-suggestions" class="bm-hits" aria-label="Matching biomolecules"></div>' : ''}
       <p class="flab">Metal</p>
       <div class="chips" id="mchips">${[...topMetals, ...otherMetals].map((m, i) => `
         <button type="button" class="chip${i >= topMetals.length ? ' metal-extra' : ''}${m === st.metal ? ' on' : ''}" data-m="${esc(m)}" aria-pressed="${m === st.metal}">${esc(m)} <span class="facet-count"></span></button>`).join('')}</div>
@@ -1482,6 +1490,7 @@ function catalog(q, mechanistic) {
   }
   const render = () => {
     const R = CS.res, F = hasICFilter(st);
+    if (mechanistic) $('#bm-suggestions').innerHTML = biomolecules.suggestions(mechanistic, st.q);
     const { paperDoi, customYears, matchesCustomYear, matchesPublicationYear, matchesPaperQuery,
       assayOK, baseOK, facets } = catalogCriteria(context);
     const canSortByIC = st.line !== '' || !!st.time;
@@ -2778,10 +2787,10 @@ function mechanisticMatrix(groups, open, dimension, groupId) {
   };
   const isOpen = open ?? ordered.length <= MECHANISTIC_MATRIX_OPEN;
   return { open: isOpen, markup: `<details class="mechanistic-matrix"${isOpen ? ' open' : ''}>
-    <summary>Overview: ${formatCount.format(ordered.length)} biomolecule${ordered.length === 1 ? '' : 's'} × ${formatCount.format(columns.length)} ${dimension.noun}${columns.length === 1 ? '' : 's'}</summary>
+    <summary>Overview: ${formatCount.format(ordered.length)} biomolecule${ordered.length === 1 ? '' : 's'} × ${formulations.size} ${dimension.noun}${formulations.size === 1 ? '' : 's'}${columns.length > formulations.size ? ' (' + columns.length + ' columns by formulation)' : ''}</summary>
     <div class="mechanistic-matrix-scroll"><table>
       <thead><tr><th scope="col">Biomolecule</th>${columns.map(row => `<th scope="col"${dimension.noun === 'paper' ? ' class="is-doi"' : ''}><a href="${esc(dimension.href(row))}" data-mech-group="${groupId(dimension.key(row))}" title="${esc(dimension.title(row))}">${esc(dimension.label(row))}</a>${[dimension.note(row), formulationOf(row)].some(Boolean) ? `<small>${esc([dimension.note(row), formulationOf(row)].filter(Boolean).join(' · '))}</small>` : ''}</th>`).join('')}</tr></thead>
-      <tbody>${ordered.map(entity => `<tr><th scope="row">${esc(entity.row.Molecular_entity)}${entity.row.Gene_symbol && entity.row.Gene_symbol.toLowerCase() !== entity.row.Molecular_entity.toLowerCase() ? ` <small>${esc(entity.row.Gene_symbol)}</small>` : ''}</th>${columns.map((_, column) => cell(entity, column)).join('')}</tr>`).join('')}</tbody>
+      <tbody>${ordered.map(entity => `<tr><th scope="row">${biomolecules.matrixLink(entity.row)}${entity.row.Gene_symbol && entity.row.Gene_symbol.toLowerCase() !== entity.row.Molecular_entity.toLowerCase() ? ` <small>${esc(entity.row.Gene_symbol)}</small>` : ''}</th>${columns.map((_, column) => cell(entity, column)).join('')}</tr>`).join('')}</tbody>
     </table></div>
     <p class="mechanistic-matrix-key">↑ increase · ↓ decrease or inhibition · ⇄ binding · ▲ stabilization · ± sensitivity · ~ change of unstated direction · = no change under the tested conditions. An empty cell means no observation is recorded for that pair. Click a cell to open its record.</p>
   </details>` };
@@ -3748,6 +3757,7 @@ function showEff(c, scope) {
     ['reference_TGI_volume', 'Reference TGI by volume (%)'],
     ['reference_TGI_volume_delta', 'Reference TGI by volume change (%)'],
     ['reference_TGI_weight', 'Reference TGI by weight (%)'],
+    ['Data_source', 'Data source'], ['Notes', 'Study notes'],
     ['max_weight_loss_pct', 'Maximum weight loss (%)'], ['drug_related_deaths', 'Drug-related deaths'],
     ['Light_wavelength_nm', 'Wavelength (nm)'], ['Light_dose_J_cm2', 'Light dose (J/cm²)'], ['Light_power_mW', 'Light power (mW)'],
   ];

@@ -687,3 +687,27 @@ nav a.on{color:var(--text)}
 .paper-data-heading{margin:32px 0 12px;font-size:clamp(24px,2.75vw,32px);line-height:1.2;letter-spacing:-.4px}
 .ic-method-note summary{cursor:pointer}
 .ic-method-note p{max-width:36ch;white-space:normal;margin:4px 0;color:var(--muted)}
+
+/* Search across the local mechanistic evidence collection */
+.bm-page{max-width:1080px;padding-bottom:70px}
+.bm-page h2{margin:8px 0;font-size:clamp(23px,3vw,34px)}
+.bm-page small,.bm-hits small{color:var(--muted);font-size:.84em;font-weight:500}
+.bm-page .sub{margin:10px 0 18px}
+.bm-box{max-width:620px;margin:18px 0}
+.bm-box input{width:100%;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;font:inherit;color:var(--text)}
+.bm-hits:not(:empty){border-radius:10px;border:1px solid var(--line);background:var(--card);margin-top:5px;padding:4px 10px}
+.bm-hits:not(:empty)::before{content:'Biomolecule · compounds';color:var(--muted);font-size:12px}
+.bm-hits a{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 0;overflow-wrap:anywhere;font-size:14px}
+.bm-types{display:flex;flex-wrap:wrap;gap:6px;margin-top:18px}
+.bm-types a,.bm-hits a{text-decoration:none}
+.bm-table{max-width:100%;overflow:auto;border-radius:12px;border:1px solid var(--line)}
+.bm-table table{border-collapse:collapse;width:100%;background:var(--card);font-variant-numeric:tabular-nums}
+.bm-table th,.bm-table td{padding:10px 14px;text-align:right;border-bottom:1px solid var(--line);white-space:normal}
+.bm-table th:first-child{text-align:left;min-width:145px;overflow-wrap:anywhere}
+.bm-table thead th{background:var(--bg2);font-size:13px;color:var(--muted)}
+.bm-table tbody tr:hover,.bm-study summary:hover{background:var(--bg2)}
+.bm-study{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:0 14px;margin:8px 0;overflow-wrap:anywhere}
+.bm-study summary{cursor:pointer;padding:12px 0;font-weight:600}
+.bm-study summary small{margin-left:8px}
+.bm-page a:not(.chip),.bm-hits a,.mechanistic-matrix tbody th a{color:var(--accent2)}
+:root[data-theme="light"] :is(.bm-page a:not(.chip),.bm-hits a,.mechanistic-matrix tbody th a){color:#08665f}

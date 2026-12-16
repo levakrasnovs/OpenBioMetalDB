@@ -1,6 +1,6 @@
 let trxrRequest;
 function trxrData() {
-  return trxrRequest ??= fetch('trxr.json?v=1d4fb058d63b').then(res => {
+  return trxrRequest ??= fetch('trxr.json?v=2a5d318814be').then(res => {
     if (!res.ok) throw Error(res.status);
     return res.json();
   }).catch(err => { trxrRequest = null; throw err; });
@@ -33,7 +33,6 @@ async function trxrPage(params) {
     .map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
   const linked = assays.filter(r => r.OBMD_ID);
   const target = '#/atlas/trxr';
-  document.querySelector('nav a[href="#/atlas"]').classList.add('on');
   app.innerHTML = `<div class="page tx">
     <p class="eyebrow"><a href="#/atlas">Mechanistic atlas</a> &nbsp; / &nbsp; Pilot 01</p>
     <h1>Thioredoxin reductase <span class="grad">TrxR</span></h1>
