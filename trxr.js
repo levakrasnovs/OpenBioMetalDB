@@ -1,6 +1,6 @@
 let trxrRequest;
 function trxrData() {
-  return trxrRequest ??= fetch('trxr.json?v=2a5d318814be').then(res => {
+  return trxrRequest ??= fetch('trxr.json?v=a5bec3659f64').then(res => {
     if (!res.ok) throw Error(res.status);
     return res.json();
   }).catch(err => { trxrRequest = null; throw err; });
