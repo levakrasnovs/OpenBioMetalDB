@@ -47,7 +47,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=00cc47776c95`);
+  const response = await fetch(`c/${id}.json?v=81`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -55,7 +55,7 @@ async function loadCompound(id) {
 let mechanisticEvidenceLoading;
 function loadMechanisticData() {
   if (!localOrcid) return null;
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=00cc47776c95').then(response => {
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=19').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
@@ -424,7 +424,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=00cc47776c95`;
+const structureUrl = id => `s/${id}.svg?v=20261203-oxazoline`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
@@ -437,11 +437,16 @@ function card(c, o = {}) {
     }
   }
   if (o.sim != null) s.push(`<span class="ms sim">sim ${o.sim.toFixed(2)}</span>`);
-  const count = cytoCounts(c).IC50;
-  if (count && !o.icMatch) {
-    const lineCount = c.cell_line_count;
-    const lines = lineCount ? ` · ${lineCount.toLocaleString('en')} cell line${lineCount === 1 ? '' : 's'}` : '';
-    s.push(`<span class="ms ic">${dataIcon('ic50')}${count.toLocaleString('en')} ${cytoLabel('IC50')} value${count === 1 ? '' : 's'}${lines}</span>`);
+  if (!o.icMatch) {
+    const counts = cytoCounts(c);
+    const count = counts.IC50 || 0;
+    if (count) {
+      const lineCount = c.cell_line_count;
+      const lines = lineCount ? ` · ${lineCount.toLocaleString('en')} cell line${lineCount === 1 ? '' : 's'}` : '';
+      s.push(`<span class="ms ic">${dataIcon('ic50')}${count.toLocaleString('en')} IC₅₀ value${count === 1 ? '' : 's'}${lines}</span>`);
+    } else if (Object.values(counts).some(n => n > 0)) {
+      s.push(`<span class="ms ic">${dataIcon('ic50')}Cytotoxicity</span>`);
+    }
   }
   if (c.k.photo) s.push(`<span class="ms ic">${dataIcon('photo')}${PHOTO_SHORT_LABEL}</span>`);
   if (c.k.efficacy) s.push(`<span class="ms iv">${dataIcon('efficacy')}in vivo</span>`);
@@ -482,7 +487,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=00cc47776c95').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=00cc47776c95').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=87').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -604,7 +609,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=00cc47776c95').then(r => r.json());
+    LIG = await fetch('ligands.json?v=22').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -626,7 +631,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=00cc47776c95').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=11').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -634,7 +639,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=00cc47776c95').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=8').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -3050,13 +3055,17 @@ async function compoundPage(id) {
             return light.length ? `<button type="button" class="pill on" data-to="#photo">${dataIcon(kind)}${PHOTO_SHORT_LABEL} · ${light.length}</button>` : '';
           }
           if (kind === 'ic50') {
-            const count = cytoCounts(c).IC50;
-            if (!count) return `<span class="pill">${dataIcon(kind)}IC<sub>50</sub></span>`;
-            const target = dark.some(row => cytoType(row) === 'IC50') ? '#ic'
-              : light.some(row => cytoType(row) === 'IC50') ? '#photo' : '';
-            const label = `${dataIcon(kind)}IC<sub>50</sub> · ${count}`;
-            return target ? `<button type="button" class="pill on" data-type="IC50" data-to="${target}">${label}</button>`
-              : `<span class="pill">${label}</span>`;
+            const count = cytoCounts(c).IC50 || 0;
+            if (count) {
+              const target = dark.some(row => cytoType(row) === 'IC50') ? '#ic'
+                : light.some(row => cytoType(row) === 'IC50') ? '#photo' : '';
+              const label = `${dataIcon(kind)}IC₅₀ · ${count}`;
+              return target ? `<button type="button" class="pill on" data-type="IC50" data-to="${target}">${label}</button>`
+                : `<span class="pill">${label}</span>`;
+            }
+            const target = dark.length ? '#ic' : light.length ? '#photo' : '';
+            return target ? `<button type="button" class="pill on" data-to="${target}">${dataIcon(kind)}Cytotoxicity</button>`
+              : `<span class="pill">${dataIcon(kind)}IC<sub>50</sub></span>`;
           }
           const count = n(kind);
           const text = kind === 'efficacy' ? 'in vivo' : KIND[kind];
