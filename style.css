@@ -377,6 +377,26 @@ nav a.on{color:var(--text)}
 .clinical-approval-note{margin:4px 0 0;font-size:12px;color:var(--muted)}
 .clinical-status > a.clinical-context{margin-left:0}
 .ms.iv{color:var(--accent2)}.ms.ic{color:#ffd166}:root[data-theme="light"] .ms.ic{color:#b07d00}.ms.lp{color:var(--accent)}
+.stability-stable{--stability-color:#22d3c5}
+.stability-unstable{--stability-color:#ff829a}
+.stability-precipitation{--stability-color:#ffd166}
+.stability-intended_activation{--stability-color:#b0a7ff}
+.stability-mixed{--stability-color:#a8adc9}
+:root[data-theme="light"] .stability-stable{--stability-color:#087e76}
+:root[data-theme="light"] .stability-unstable{--stability-color:#b52949}
+:root[data-theme="light"] .stability-precipitation{--stability-color:#8b5a00}
+:root[data-theme="light"] .stability-intended_activation{--stability-color:#6251c7}
+:root[data-theme="light"] .stability-mixed{--stability-color:#565c7e}
+.ms.stability-badge,.stability-outcome{color:var(--stability-color,var(--muted))}
+.stability-outcome{font-weight:600;white-space:normal}
+.stability-table table{min-width:1000px}
+.stability-table td{min-width:110px;max-width:290px}
+.stability-table td:nth-last-child(2){min-width:210px}
+.stability-details{margin-top:5px;font-size:12px}
+.stability-details summary{cursor:pointer;color:var(--accent2)}
+.stability-details dl{margin:8px 0;max-width:290px}
+.stability-details dt{color:var(--muted);font-weight:600;margin-top:8px}
+.stability-details dd{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .more{display:block;margin:20px auto 0}
 .page{max-width:1240px;margin:0 auto;padding:30px 28px 60px}
 .crumbs{color:var(--muted);font-size:13px;margin-bottom:14px}.crumbs a{color:var(--muted)}
