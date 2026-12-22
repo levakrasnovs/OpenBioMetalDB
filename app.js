@@ -47,7 +47,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=bb94507d4b93`);
+  const response = await fetch(`c/${id}.json?v=3328a89f6142`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -55,7 +55,7 @@ async function loadCompound(id) {
 let mechanisticEvidenceLoading;
 function loadMechanisticData() {
   if (!localOrcid) return null;
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=bb94507d4b93').then(response => {
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=3328a89f6142').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
@@ -424,7 +424,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=bb94507d4b93`;
+const structureUrl = id => `s/${id}.svg?v=3328a89f6142`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
@@ -509,7 +509,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=bb94507d4b93').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=bb94507d4b93').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=3328a89f6142').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=3328a89f6142').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -634,7 +634,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=bb94507d4b93').then(r => r.json());
+    LIG = await fetch('ligands.json?v=3328a89f6142').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -656,7 +656,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=bb94507d4b93').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=3328a89f6142').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -664,7 +664,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=bb94507d4b93').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=3328a89f6142').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -901,7 +901,8 @@ function paperResultRow(doi, count, matching = false) {
     <strong>${tHtml(meta?.t || doi)}</strong>
     ${citation ? `<small>${esc(citation)}</small>` : ''}
     <div class="catalog-paper-summary">
-      <span class="catalog-paper-count">${formatCount.format(count)} ${compounds}${count === 1 ? '' : 's'}</span>
+      <span class="catalog-paper-count">${!count && IDX.paper_materials?.[doi]?.length
+        ? 'Study data' : `${formatCount.format(count)} ${compounds}${count === 1 ? '' : 's'}`}</span>
       ${paperDataBadges(doi)}
     </div>
   </a>`;
@@ -1712,7 +1713,9 @@ function catalog(q, mechanistic) {
       for (const [doi, ids] of paperEntries) {
         if (!matchesPaperQuery(doi)) continue;
         const count = ids.reduce((n, id) => n + Number(resultIds.has(id)), 0);
-        if (count) paperCounts.set(doi, count);
+        const includesStudyMaterials = IDX.paper_materials?.[doi]?.length
+          && (doi === paperDoi || (!st.q && rows.length === C.length));
+        if (count || includesStudyMaterials) paperCounts.set(doi, count);
       }
     }
 
@@ -2216,23 +2219,30 @@ function catalog(q, mechanistic) {
 
 /* ---------- paper ---------- */
 async function paperPage(d) {
+  if (IDX.excluded_papers?.includes(d)) {
+    app.innerHTML = '<p class="empty">Paper not found in the catalog.</p>';
+    scrollTo(0, 0);
+    return;
+  }
   const ids = IDX.papers[d] || [];
+  const materials = IDX.paper_materials?.[d] ?? [];
+  const hasStudyData = ids.length || materials.length;
   const meta = PM[d];
   const date = formatPaperDate(meta);
   app.innerHTML = `<div class="page"><p class="crumbs"><a href="#/">Home</a> / Paper</p>
     <div class="sec-head phead"><p class="eyebrow">Paper</p><h2>${tHtml(meta?.t || d)}</h2>${meta ? `<p>${esc(pAu(meta))}</p><p><i>${esc(meta.j)}</i>${date ? ', ' + esc(date) : ''}</p>` : ''}<p>Original article: ${doiExt(d)}</p></div>
-    <section aria-labelledby="paperCompounds">
+    ${ids.length ? `<section aria-labelledby="paperCompounds">
       <h3 id="paperCompounds">${ids.length} compound${ids.length === 1 ? '' : 's'}</h3>
       <div class="grid">${ids.map(i => card(BY[i])).join('')}</div>
-    </section>
-    <div id="paperData">${ids.length ? '<p class="muted" role="status">Loading study data…</p>' : ''}</div></div>`;
+    </section>` : ''}
+    <div id="paperData">${hasStudyData ? '<p class="muted" role="status">Loading study data…</p>' : ''}</div></div>`;
   scrollTo(0, 0);
-  if (!ids.length) return;
+  if (!hasStudyData) return;
   const data = $('#paperData');
   const [results, mechanistic] = await Promise.all([Promise.allSettled(ids.map(loadCompound)), loadMechanisticEvidence('papers', d)]);
   if (!data.isConnected) return;
   const compounds = results.filter(result => result.status === 'fulfilled').map(result => result.value);
-  showPaperData(data, compounds, d, compounds.length !== ids.length, mechanistic);
+  showPaperData(data, compounds, materials, d, compounds.length !== ids.length, mechanistic);
 }
 
 function studyName(row) {
@@ -2241,13 +2251,14 @@ function studyName(row) {
 
 function studyNameCell(row) {
   const name = esc(studyName(row));
+  if (row.paperCompound?.materialType) return `${name}<small class="study-compound-id">${esc(row.paperCompound.materialType)}</small>`;
   const id = row.paperCompound?.id;
   return id ? `<a href="#/c/${id}">${name}</a><small class="study-compound-id">${id}</small>` : name;
 }
 
 const matchesPaper = (row, source) => canonicalPaperDoi(String(row.DOI ?? row.doi ?? '')) === source;
 
-function showPaperData(container, compounds, source, incomplete, { rows: mechanistic }) {
+function showPaperData(container, compounds, materials, source, incomplete, { rows: mechanistic }) {
   const doiKey = source.toLowerCase();
   const byId = new Map(compounds.map(c => {
     const rows = Object.fromEntries(Object.keys(KIND).map(kind => [kind, (c[kind] ?? [])
@@ -2264,10 +2275,16 @@ function showPaperData(container, compounds, source, incomplete, { rows: mechani
   for (const [id, c] of byId) {
     if (!c.meltingPoints.length && !c.evidence.length && !Object.values(c.rows).some(rows => rows.length)) byId.delete(id);
   }
+  for (const { id, name, material_type: materialType, rows: sourceRows } of materials) {
+    const paperCompound = { id, name, materialType };
+    const rows = Object.fromEntries(Object.keys(KIND).map(kind => [kind,
+      (sourceRows[kind] ?? []).map(row => ({ ...row, paperCompound }))]));
+    byId.set(id, { rows, meltingPoints: [], evidence: [], name, materialType });
+  }
   const state = incomplete ? '<p role="status">Some compound data could not be loaded.</p>' : '';
   container.innerHTML = state + (byId.size ? `<h3 class="paper-data-heading">Study data</h3>
-    ${byId.size > 1 ? `<div class="record-controls"><label>Compound <select id="paperStudyCompound"><option value="">All compounds</option>
-      ${[...byId].map(([id, c]) => `<option value="${id}">${esc(c.name)} · ${id}</option>`).join('')}
+    ${byId.size > 1 ? `<div class="record-controls"><label>${materials.length ? 'Treatment' : 'Compound'} <select id="paperStudyCompound"><option value="">${materials.length ? 'All treatments' : 'All compounds'}</option>
+      ${[...byId].map(([id, c]) => `<option value="${id}">${esc(c.name)} · ${esc(c.materialType ?? id)}</option>`).join('')}
     </select></label></div>` : ''}
     <div id="paperStudySections"></div>` : '<p class="muted">No study records for this article.</p>');
   if (!byId.size) return;
@@ -3302,7 +3319,11 @@ function setRecordCSV(table, filename, records, compoundId) {
   const button = csvButton($(':scope > .study-heading', section));
   button.disabled = !records.length;
   button.onclick = () => {
-    const rows = records.map(({ paperCompound, ...fields }) => ({ OBMD_ID: paperCompound?.id ?? compoundId, ...fields }));
+    const rows = records.map(({ paperCompound, ...fields }) => ({
+      OBMD_ID: paperCompound?.id ?? compoundId,
+      ...(paperCompound?.materialType ? { Material_type: paperCompound.materialType } : {}),
+      ...fields,
+    }));
     const headers = [...new Set(rows.flatMap(Object.keys))];
     downloadCSV(filename + '.csv', headers, rows.map(row => headers.map(key => row[key])));
   };
@@ -4282,7 +4303,7 @@ function showSurv(c, scope) {
         ['At end of follow-up (%)', row.survivors_end_pct],
         ['Reference drug', row.reference_drug], ['Reference dose (mg/kg)', row.reference_dose_mg_kg],
         ['Reference median (days)', row.reference_median_survival_days], ['Reference ILS (%)', row.reference_ILS_pct],
-        ['DOI', row.DOI],
+        ['DOI', row.DOI], ['Source notes', row.paperCompound?.materialType ? row.Notes : null],
       ],
       comparison: survivalComparison(row),
     }));
