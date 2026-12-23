@@ -4,6 +4,11 @@ const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
 const fmt = (v, d = 1) => v == null || v === '' || isNaN(+v) ? (v ?? '–') : (+v).toFixed(d).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const formatCounterion = (salt, coefficient) => {
+  if (!salt || !coefficient || coefficient === 1) return salt;
+  const ratio = coefficient === 1 / 3 ? '1/3' : coefficient === 2 / 3 ? '2/3' : coefficient;
+  return `${ratio} × (${salt})`;
+};
 const doi = d => `<a href="#/paper/${encodeURIComponent(d)}">${esc(d)}</a>`;
 const extUrl = d => {
   const sourceUrl = PM[d]?.url;
@@ -47,7 +52,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=3328a89f6142`);
+  const response = await fetch(`c/${id}.json?v=db0f27cdd813`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -55,7 +60,7 @@ async function loadCompound(id) {
 let mechanisticEvidenceLoading;
 function loadMechanisticData() {
   if (!localOrcid) return null;
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=3328a89f6142').then(response => {
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=20').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
@@ -424,7 +429,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=3328a89f6142`;
+const structureUrl = id => `s/${id}.svg?v=db0f27cdd813`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
@@ -509,7 +514,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=3328a89f6142').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=3328a89f6142').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=db0f27cdd813').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=db0f27cdd813').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -634,7 +639,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=3328a89f6142').then(r => r.json());
+    LIG = await fetch('ligands.json?v=db0f27cdd813').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -656,7 +661,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=3328a89f6142').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=db0f27cdd813').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -664,7 +669,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=3328a89f6142').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=db0f27cdd813').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -3145,6 +3150,9 @@ async function compoundPage(id) {
   const catalogReturn = history.state?.catalogReturn;
   const reportedNames = c.names.filter(name => name.toLowerCase() !== c.name?.toLowerCase());
   const heading = c.name ? esc(c.name) : (c.f ? ionFormula(c.f) : '');
+  const saltForms = c.salts.slice(0, 6).flatMap(salt =>
+    (c.salt_coefficients?.[salt] ?? [1]).map(coefficient =>
+      `<span class="saltchip">${esc(formatCounterion(salt, coefficient))}</span>`));
   app.innerHTML = `<div class="page">
   <p class="crumbs"><a href="#/">Home</a> / <a href="#/compounds">Compounds</a> / <a href="#/compounds?metal=${esc(metalsOf(c.m)[0])}">${esc(c.m)}</a> / ${id}</p>
   <p><a class="btn ghost" id="back-to-results" href="${esc(catalogReturn ?? '#/compounds')}"><span aria-hidden="true">←</span> Back to results</a></p>
@@ -3160,7 +3168,7 @@ async function compoundPage(id) {
         ${reportedNames.length ? `<dt>Reported labels</dt><dd>${reportedNames.map(esc).join(', ')}</dd>` : ''}
         <dt>Molecular weight</dt><dd>${Number.isFinite(c.molecular_weight) ? `${c.molecular_weight.toFixed(2)} g/mol` : '–'}</dd>
         ${c.iso ? `<dt>Isomer</dt><dd>${esc(c.iso)}</dd>` : ''}
-        <dt>${c.related_salts?.length ? 'Counterion' : 'Salt forms'}</dt><dd>${c.salts.length ? c.salts.slice(0, 6).map(x => `<span class="saltchip">${esc(x)}</span>`).join('') : '<span class="muted">neutral or not stated</span>'}</dd>
+        <dt>${c.related_salts?.length ? 'Counterion' : 'Salt forms'}</dt><dd>${saltForms.join('') || '<span class="muted">neutral or not stated</span>'}</dd>
         ${c.related_salts?.length ? `<dt>Related salt</dt><dd>${c.related_salts.map(salt => `<a class="saltchip" href="#/c/${encodeURIComponent(salt.id)}">${esc(salt.name)}</a>`).join('')}</dd>` : ''}
         <dt>SMILES</dt><dd>${c.smi ? `<code class="smi">${esc(c.smi)}</code><button class="copy" data-copy="${esc(c.smi)}" style="margin-top:6px">copy SMILES</button>` : '<span class="muted">no structure in the source</span>'}</dd>
         ${c.ccdc?.length ? `<dt>CCDC</dt><dd>${c.ccdc.map(ccdcLink).join('')}</dd>` : ''}
@@ -3495,7 +3503,7 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
       if (r[key] != null) context.push(`${r[key]} ${unit}`);
     }
     const value = r[raw] ?? r[numeric];
-    const fields = { conditions: [line, ...context].join(' · '), method: r.Method, counterion: r.Counterion, doi: r.DOI, year: r.Year };
+    const fields = { conditions: [line, ...context].join(' · '), method: r.Method, counterion: formatCounterion(r.Counterion, r.counterion_stoichiometry), doi: r.DOI, year: r.Year };
     const point = (term, col, details, ref = false) => {
       if (!(term.value > 0) || !Number.isFinite(term.value)) return null;
       return { v: term.value, relation: term.relation, col, ref, rowId, label: details.join(', '), tip: measurementTip(details) };
@@ -3537,7 +3545,8 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
       const comparison = row.comparison;
       return esc(row[raw]) + (comparison ? cisplatinComparison(comparison) : '');
     }], ...(photo ? [['pi', 'PI (Dark/Light)', false, 'piSort'], ...conditions.map(([key, title]) => [key, title])] : []),
-    ['Counterion', 'Counterion'], ['Method', 'Method', false, null, r => r.Notes
+    ['Counterion', 'Counterion', false, null, r => esc(formatCounterion(r.Counterion, r.counterion_stoichiometry))],
+    ['Method', 'Method', false, null, r => r.Notes
       ? `<details class="ic-method-note"><summary>${esc(r.Method ?? 'Method details')}</summary><p>${esc(r.Notes)}</p></details>`
       : esc(r.Method)], ['DOI', 'DOI'], ['Year', 'Year', 1],
   ]);
@@ -3565,17 +3574,23 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
     </select></label>` : '') + '<span role="status"></span>';
   }
   const download = csvButton($(`#${id} > .study-heading`));
-  download.onclick = () => downloadCSV(`${scope}-${photo ? 'photocytotoxicity' : 'cytotoxicity'}.csv`, [
+  download.onclick = () => {
+    const rows = measurements.orderedRows();
+    const includeStoichiometry = rows.some(row => row.counterion_stoichiometry);
+    downloadCSV(`${scope}-${photo ? 'photocytotoxicity' : 'cytotoxicity'}.csv`, [
       'OBMD_ID', 'Measurement_ID', 'Name_in_article', 'Cell_line', 'Exposure_h', 'Type',
       'Reported_value', 'Numeric_value', 'Unit', 'Counterion', 'Method', 'Notes', 'DOI', 'Year',
       ...(photo ? ['Dark_reported_value', 'Phototoxicity_index', ...conditions.map(([key]) => key)]
         : ['Cisplatin_OBMD_ID', 'Cisplatin_reported_value']),
-    ], measurements.orderedRows().map(row => [
+      ...(includeStoichiometry ? ['Counterion_stoichiometry'] : []),
+    ], rows.map(row => [
       row.paperCompound?.id ?? compoundId, row.Measurement_ID, row.Abbreviation_in_the_article, row.Cell_line, row['Time(h)'], cytoType(row),
       row[raw], row[numeric], 'µM', row.Counterion, row.Method, row.Notes, row.DOI, row.Year,
       ...(photo ? [row[IC50_DARK] ?? row.IC50_Dark_value, row.pi === '–' ? null : row.pi, ...conditions.map(([key]) => row[key])]
         : [row.comparison?.compound_id, row.comparison?.value]),
+      ...(includeStoichiometry ? [row.counterion_stoichiometry] : []),
     ]));
+  };
 
   const render = () => {
     hideTip();
@@ -3634,7 +3649,7 @@ function lpPointDetails(r) {
     conditions: [r.paperCompound && studyName(r), r.aqueous_phase, lpConditions(r),
       lpOffScale(r.value) && 'Outside the plotted range'].filter(Boolean).join(' · '),
     method: [r.method, r.detection].filter(Boolean).join(' · '),
-    counterion: r.counterion, doi: r.doi, year: r.year,
+    counterion: formatCounterion(r.counterion, r.counterion_stoichiometry), doi: r.doi, year: r.year,
   });
 }
 
@@ -3703,7 +3718,7 @@ function showLipophilicity(records, scope, compoundId) {
         <td class="lp-result">${esc([r.type_authors, lpValue(r)].filter(Boolean).join(' '))}</td>
         <td>${esc(r.aqueous_phase || '–')}${conditions ? `<small>${esc(conditions)}</small>` : ''}</td>
         <td>${studyNameCell(r)}</td>
-        <td><code>${esc(r.counterion || '–')}</code></td>
+        <td><code>${esc(formatCounterion(r.counterion, r.counterion_stoichiometry) || '–')}</code></td>
         <td>${r.doi ? doi(r.doi) : '–'}${r.year ? `<small>${esc(r.year)}</small>` : ''}</td>
         <td><button type="button" class="copy record-details-toggle" data-lp-method="${i}" aria-controls="lp-method-${i}" aria-expanded="${open}">Method details</button></td>
       </tr><tr id="lp-method-${i}" class="lp-method record-details"${open ? '' : ' hidden'}><td colspan="6"><div class="record-details-body" tabindex="-1">
