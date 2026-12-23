@@ -18,7 +18,7 @@ async function atlasPage(params) {
   app.innerHTML = '<p class="empty">Loading mechanistic atlas…</p>';
   let all,pt=[];
   try {
-    const response = await fetch(support?'atlas_support.json?v=2':localOrcid?'atlas_full.json?v=6':'atlas.json?v=db0f27cdd813');
+    const response = await fetch(support?'atlas_support.json?v=2':localOrcid?'atlas_full.json?v=6':'atlas.json?v=2c03c533dccd');
     if (!response.ok) throw Error(response.status);
     all = await response.json();
     if (compare) {
