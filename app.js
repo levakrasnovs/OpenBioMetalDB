@@ -52,7 +52,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=70b079bfa9c5`);
+  const response = await fetch(`c/${id}.json?v=e7350283fc0e`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -429,7 +429,7 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=70b079bfa9c5`;
+const structureUrl = id => `s/${id}.svg?v=e7350283fc0e`;
 const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
@@ -514,7 +514,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=70b079bfa9c5').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=70b079bfa9c5').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=e7350283fc0e').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=e7350283fc0e').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -639,7 +639,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=70b079bfa9c5').then(r => r.json());
+    LIG = await fetch('ligands.json?v=e7350283fc0e').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -661,7 +661,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=70b079bfa9c5').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=e7350283fc0e').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -669,7 +669,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=70b079bfa9c5').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=e7350283fc0e').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -2581,11 +2581,84 @@ function solubilitySection(rows) {
   </section>`;
 }
 
+// Classify the analytical readout, not the detector alone (e.g. HPLC-UV).
+function stabilityReadout(row) {
+  const status = stabilityStatus(row.stability_status);
+  const label = stabilityLabel(STABILITY_STATUS_LABELS, status);
+  const optical = ['UV-Vis', 'Fluorescence', 'Ellman (DTNB) UV-Vis'].includes(row.method);
+  if (!optical && row.method !== 'Conductivity') {
+    return { group: 'Chemical stability', tone: status, label, chemical: true };
+  }
+  const group = optical ? 'Optical signal' : 'Conductivity';
+  const retained = row.method === 'Fluorescence' ? 'Emission retained'
+    : row.method === 'UV-Vis' ? 'Absorption profile retained'
+    : optical ? 'Probe signal retained' : 'Conductivity retained';
+  if (status === 'precipitation') return { group, tone: status, label };
+  return { group, tone: 'signal', label: status === 'stable' ? retained
+    : status === 'intended_activation' ? 'Signal change on activation'
+    : status === 'unstable' ? (optical ? 'Signal changed' : 'Conductivity changed') : 'See result' };
+}
+
+function stabilityDuration(hours) {
+  if (!hours) return '';
+  const minutes = Number(hours) * 60;
+  if (minutes > 0 && minutes < 60 && Math.abs(minutes - Math.round(minutes)) < 0.001)
+    return Math.round(minutes) + ' min';
+  return hours + ' h';
+}
+
+function stabilitySummary(rows) {
+  const compounds = new Set(rows.map(r => r.paperCompound?.id));
+  const groups = new Map();
+  for (const row of rows) {
+    const { group, tone, label } = stabilityReadout(row);
+    if (!groups.has(group)) groups.set(group, new Map());
+    const items = groups.get(group);
+    const context = [
+      compounds.size > 1 && studyName(row),
+      row.medium || 'Medium unspecified',
+      row.light_condition === 'dark' && 'dark',
+      row.challenge_agent && row.challenge_agent !== 'absent' && row.challenge_agent.replaceAll('_', ' '),
+      stabilityDuration(row.time_h),
+    ].filter(Boolean).join(' · ');
+    const key = JSON.stringify([row.paperCompound?.id, row.doi, context, label, row.temperature_C, row.pH, row.light_params]);
+    if (!items.has(key)) items.set(key, { context, tone, label, methods: new Set() });
+    items.get(key).methods.add(row.method);
+  }
+  const blocks = ['Chemical stability', 'Optical signal', 'Conductivity'].filter(g => groups.has(g)).map(group => {
+    const items = [...groups.get(group).values()];
+    // Large series: count observations by outcome without pooling durations across compounds.
+    const compact = items.length > 3;
+    const entries = compact ? [...new Set(items.map(x => x.label))].map(label => {
+      const matches = rows.filter(r => {
+        const view = stabilityReadout(r);
+        return view.group === group && view.label === label;
+      });
+      return { label, tone: stabilityReadout(matches[0]).tone, methods: new Set(matches.map(r => r.method)),
+        context: matches.length + (matches.length === 1 ? ' observation' : ' observations') };
+    }) : items;
+    return `<div class="stab-group"><strong>${group}</strong>${entries.map(item =>
+      `<div class="stab-finding"><span class="stability-outcome stability-${item.tone}">${esc(item.label)}</span>
+        <span>${esc(item.context)}</span><span>${esc([...item.methods].join(', '))}</span></div>`).join('')}</div>`;
+  });
+  const notes = [];
+  if (groups.has('Optical signal')) notes.push('Optical measurements alone cannot confirm that the complex remains intact.');
+  if (groups.has('Conductivity')) notes.push('Conductivity measures ionic changes in solution.');
+  if (compounds.size === 1 && rows.some(r => r.stage === 'photo_challenge' && r.intended_transformation === 'YES'
+      && r.transformation_type === 'ligand_exchange_or_release' && r.product_identity_confirmed === 'YES'
+      && r.method_specificity === 'structural_direct')) {
+    notes.unshift('Structural evidence supports light-induced ligand exchange or release.');
+  }
+  return `<div class="stab-summary" aria-label="Stability summary">${blocks.join('')}</div>
+    ${notes.length ? `<p class="stab-note">${notes.join(' ')}</p>` : ''}`;
+}
+
 function stabilitySection(rows) {
   const onPaper = Boolean(rows[0].paperCompound);
   return `<section class="sec" id="stability">
     ${studyHeading(sectionIcon('stability') + 'Stability')}
     <p class="sub">${rows.length} experimental observation${rows.length === 1 ? '' : 's'} in the pilot dataset. Outcomes apply to the reported conditions and methods.</p>
+    ${stabilitySummary(rows)}
     <div class="dtab record-table stability-table">
       <table>
         <thead><tr>${onPaper ? '<th scope="col">Compound</th>' : ''}<th scope="col">Reported outcome</th><th scope="col">Stage and medium</th><th scope="col">Conditions</th><th scope="col">Method</th><th scope="col">Result</th><th scope="col">Source</th></tr></thead>
@@ -2595,8 +2668,8 @@ function stabilitySection(rows) {
             row.pH && `pH ${row.pH}`,
             row.temperature_C && `${row.temperature_C} °C`,
             row.complex_conc_raw || (row.complex_conc_uM && `${row.complex_conc_uM} µM`),
-            row.time_h && `${row.time_h} h`,
-            row.challenge_agent && row.challenge_agent !== 'absent' && row.challenge_agent,
+            stabilityDuration(row.time_h),
+            row.challenge_agent && row.challenge_agent !== 'absent' && row.challenge_agent !== 'light' && row.challenge_agent.replaceAll('_', ' '),
             row.challenge_conc,
             row.light_condition && row.light_condition !== 'absent' && row.light_condition,
             row.light_params,
@@ -2611,19 +2684,19 @@ function stabilitySection(rows) {
             ['Product identity confirmed', row.product_identity_confirmed],
             ['Limitations', row.limitations],
             ['Reported method', row.method_description],
+            ['Source location', row.source_locator],
           ].filter(([, value]) => value);
-          const status = stabilityStatus(row.stability_status);
+          const view = stabilityReadout(row);
           return `<tr>
             ${onPaper ? `<td>${studyNameCell(row)}</td>` : ''}
-            <td><span class="stability-outcome stability-${status}">${esc(stabilityLabel(STABILITY_STATUS_LABELS, row.stability_status))}</span>
-              <small>${esc(stabilityLabel({}, row.outcome_class))}</small>
-              ${row.transformation_type && row.transformation_type !== 'none_detected' ? `<small>${esc(stabilityLabel({}, row.transformation_type))}</small>` : ''}</td>
+            <td><span class="stability-outcome stability-${view.tone}">${esc(view.label)}</span>
+              <small>${view.chemical ? esc(stabilityLabel({}, row.outcome_class)) : view.group}</small>
+              ${view.chemical && row.transformation_type && row.transformation_type !== 'none_detected' ? `<small>${esc(stabilityLabel({}, row.transformation_type))}</small>` : ''}</td>
             <td>${esc(row.medium || '–')}<small>${esc(stabilityLabel(STABILITY_STAGE_LABELS, row.stage))}</small></td>
             <td>${esc(conditions.join(' · ') || '–')}</td>
             <td>${esc(row.method || '–')}<small>${esc(stabilityLabel(STABILITY_EVIDENCE_LABELS, row.method_specificity))}</small></td>
             <td>${result ? `<strong>${esc(stabilityLabel({}, row.endpoint))}: ${esc(result)}</strong><br>` : ''}${esc(row.value_raw || (result ? '' : '–'))}</td>
             <td>${row.doi ? doi(canonicalPaperDoi(row.doi)) : '–'}
-              ${row.source_locator ? `<small>${esc(row.source_locator)}</small>` : ''}${row.record_id ? `<small>${esc(row.record_id)}</small>` : ''}
               ${details.length ? `<details class="stability-details"><summary>${row.limitations ? 'Details & limitations' : 'Details'}</summary><dl>${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl></details>` : ''}</td>
           </tr>`;
         }).join('')}</tbody>
@@ -3168,6 +3241,7 @@ async function compoundPage(id) {
         ${reportedNames.length ? `<dt>Reported labels</dt><dd>${reportedNames.map(esc).join(', ')}</dd>` : ''}
         <dt>Molecular weight</dt><dd>${Number.isFinite(c.molecular_weight) ? `${c.molecular_weight.toFixed(2)} g/mol` : '–'}</dd>
         ${c.iso ? `<dt>Isomer</dt><dd>${esc(c.iso)}</dd>` : ''}
+        ${c.structure_note ? `<dt>Structure</dt><dd>${esc(c.structure_note)}</dd>` : ''}
         <dt>${c.related_salts?.length ? 'Counterion' : 'Salt forms'}</dt><dd>${saltForms.join('') || '<span class="muted">neutral or not stated</span>'}</dd>
         ${c.related_salts?.length ? `<dt>Related salt</dt><dd>${c.related_salts.map(salt => `<a class="saltchip" href="#/c/${encodeURIComponent(salt.id)}">${esc(salt.name)}</a>`).join('')}</dd>` : ''}
         <dt>SMILES</dt><dd>${c.smi ? `<code class="smi">${esc(c.smi)}</code><button class="copy" data-copy="${esc(c.smi)}" style="margin-top:6px">copy SMILES</button>` : '<span class="muted">no structure in the source</span>'}</dd>
@@ -3576,16 +3650,19 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
   const download = csvButton($(`#${id} > .study-heading`));
   download.onclick = () => {
     const rows = measurements.orderedRows();
+    const includeRoles = rows.some(row => row.paperCompound?.materialType === 'Organic control');
     const includeStoichiometry = rows.some(row => row.counterion_stoichiometry);
     downloadCSV(`${scope}-${photo ? 'photocytotoxicity' : 'cytotoxicity'}.csv`, [
       'OBMD_ID', 'Measurement_ID', 'Name_in_article', 'Cell_line', 'Exposure_h', 'Type',
       'Reported_value', 'Numeric_value', 'Unit', 'Counterion', 'Method', 'Notes', 'DOI', 'Year',
+      ...(includeRoles ? ['Measurement_role'] : []),
       ...(photo ? ['Dark_reported_value', 'Phototoxicity_index', ...conditions.map(([key]) => key)]
         : ['Cisplatin_OBMD_ID', 'Cisplatin_reported_value']),
       ...(includeStoichiometry ? ['Counterion_stoichiometry'] : []),
     ], rows.map(row => [
-      row.paperCompound?.id ?? compoundId, row.Measurement_ID, row.Abbreviation_in_the_article, row.Cell_line, row['Time(h)'], cytoType(row),
+      row.paperCompound?.materialType === 'Organic control' ? '' : row.paperCompound?.id ?? compoundId, row.Measurement_ID, row.Abbreviation_in_the_article, row.Cell_line, row['Time(h)'], cytoType(row),
       row[raw], row[numeric], 'µM', row.Counterion, row.Method, row.Notes, row.DOI, row.Year,
+      ...(includeRoles ? [row.paperCompound?.materialType === 'Organic control' ? 'organic_control' : 'test_compound'] : []),
       ...(photo ? [row[IC50_DARK] ?? row.IC50_Dark_value, row.pi === '–' ? null : row.pi, ...conditions.map(([key]) => row[key])]
         : [row.comparison?.compound_id, row.comparison?.value]),
       ...(includeStoichiometry ? [row.counterion_stoichiometry] : []),
