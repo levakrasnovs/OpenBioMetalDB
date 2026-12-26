@@ -52,7 +52,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=21a7b857309d`);
+  const response = await fetch(`c/${id}.json?v=90`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -60,7 +60,7 @@ async function loadCompound(id) {
 let mechanisticEvidenceLoading;
 function loadMechanisticData() {
   if (!localOrcid) return null;
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=21a7b857309d').then(response => {
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=20').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
@@ -106,7 +106,8 @@ document.addEventListener('keydown', event => {
 addEventListener('hashchange', closeMenu);
 matchMedia('(max-width: 900px)').addEventListener('change', closeMenu);
 
-const localOrcid = ['127.0.0.1', 'localhost'].includes(location.hostname);
+const localOrcid = !document.documentElement.hasAttribute('data-public-build')
+  && ['127.0.0.1', 'localhost'].includes(location.hostname);
 const loginButton = $('#login');
 const account = $('#account');
 let orcidProfile = localOrcid ? undefined : null;
@@ -429,8 +430,70 @@ const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
 const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
-const structureUrl = id => `s/${id}.svg?v=21a7b857309d`;
-const img = (id, alt = '') => `<div class="struct"><img loading="lazy" src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
+const gzipStructures = document.documentElement.dataset.structureEncoding === 'gzip';
+const structureUrl = id => `s/${encodeURIComponent(id)}.svg${gzipStructures ? '.gz' : ''}?v=20261221-ring-repairs-4`;
+
+if (gzipStructures) {
+  const visibleStructures = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      visibleStructures.unobserve(target);
+      target.load();
+    }
+  }, { rootMargin: '200px' });
+
+  customElements.define('obmd-structure', class extends HTMLElement {
+    connectedCallback() {
+      if (this.hasAttribute('data-lazy')) visibleStructures.observe(this);
+      else this.load();
+    }
+
+    disconnectedCallback() {
+      visibleStructures.unobserve(this);
+      this.request?.abort();
+      this.request = undefined;
+      if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
+      this.imageUrl = undefined;
+    }
+
+    async load() {
+      const request = new AbortController();
+      this.request = request;
+      try {
+        const response = await fetch(structureUrl(this.dataset.id), { signal: request.signal });
+        if (!response.ok) throw new Error('Structure unavailable');
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        // A server may already have decoded the gzip under Content-Encoding.
+        let body = new Blob([bytes], { type: 'image/svg+xml' });
+        if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+          const stream = body.stream().pipeThrough(new DecompressionStream('gzip'));
+          body = await new Response(stream, { headers: { 'Content-Type': 'image/svg+xml' } }).blob();
+        }
+        if (request.signal.aborted) return;
+        const image = new Image();
+        image.alt = this.dataset.alt;
+        image.onerror = () => this.showMissing();
+        this.imageUrl = URL.createObjectURL(body);
+        image.src = this.imageUrl;
+        this.replaceChildren(image);
+      } catch {
+        if (!request.signal.aborted) this.showMissing();
+      }
+    }
+
+    showMissing() {
+      const message = document.createElement('span');
+      message.textContent = 'No structure';
+      this.replaceChildren(message);
+    }
+  });
+}
+
+function structureImage(id, alt = '', lazy = true) {
+  return gzipStructures
+    ? `<obmd-structure class="struct" data-id="${esc(id)}" data-alt="${esc(alt)}"${lazy ? ' data-lazy' : ''}></obmd-structure>`
+    : `<div class="struct"><img${lazy ? ' loading="lazy"' : ''} src="${structureUrl(id)}" alt="${esc(alt)}" onerror="this.outerHTML='<span>No structure</span>'"></div>`;
+}
 const metalsOf = m => [...new Set(String(m ?? '').split(/[-;,|]/).map(s => s.trim()).filter(Boolean))];
 
 const STABILITY_STATUS_LABELS = {
@@ -482,7 +545,7 @@ function card(c, o = {}) {
   if (c.k.logp) s.push(`<span class="ms lp">${dataIcon('logp')}logP</span>`);
   if (c.k.solubility) s.push(`<span class="ms">${dataIcon('solubility')}Solubility</span>`);
   if (c.k.mp) s.push(`<span class="ms" title="Melting Point">${dataIcon('mp')}MP</span>`);
-  return `<a class="card" href="#/c/${c.id}">${img(c.id, label(c))}<div class="meta">
+  return `<a class="card" href="#/c/${c.id}">${structureImage(c.id, label(c))}<div class="meta">
     <div class="oid">${c.id} · ${esc(c.m)}</div>
     ${c.name || c.f ? `<div class="nm" title="${esc(c.name || c.f)}">${c.name ? esc(c.name) : ionFormula(c.f)}</div>` : ''}
     ${o.alert ? `<div class="catalog-new-data"><strong>${alertQuantity(measurementCount(o.alert), 'new measurement')}</strong>
@@ -514,7 +577,7 @@ const followsLink = event => !event.defaultPrevented && event.button === 0 &&
 async function route() {
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=21a7b857309d').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=21a7b857309d').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=98').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
@@ -639,7 +702,7 @@ async function loadRDKit() {
 async function chem() {
   await loadRDKit();
   if (!LIG) {
-    LIG = await fetch('ligands.json?v=21a7b857309d').then(r => r.json());
+    LIG = await fetch('ligands.json?v=32').then(r => r.json());
     LIG.bits = LIG.fp.map(b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0)));
     LIG.mol = []; LIG.scm = [];
   }
@@ -661,7 +724,7 @@ async function loadEditorLayout(smiles) {
 }
 let complexIndexLoading;
 function loadComplexIndex() {
-  complexIndexLoading ??= fetch('complexes.json?v=21a7b857309d').then(response => {
+  complexIndexLoading ??= fetch('complexes.json?v=18').then(response => {
     if (!response.ok) throw new Error('The complex search index could not load.');
     return response.json();
   }).catch(error => { complexIndexLoading = null; throw error; });
@@ -669,7 +732,7 @@ function loadComplexIndex() {
 }
 let coreCountsLoading;
 function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=21a7b857309d').then(response => {
+  coreCountsLoading ??= fetch('coordination_cores.json?v=15').then(response => {
     if (!response.ok) throw new Error('The coordination core index could not load.');
     return response.json();
   }).then(index => {
@@ -2585,13 +2648,21 @@ function solubilitySection(rows) {
 function stabilityReadout(row) {
   const status = stabilityStatus(row.stability_status);
   const label = stabilityLabel(STABILITY_STATUS_LABELS, status);
-  const optical = ['UV-Vis', 'Fluorescence', 'Ellman (DTNB) UV-Vis'].includes(row.method);
+  if (['macroscopic observation', 'unspecified'].includes(row.method)) {
+    return { group: 'Solution appearance', tone: status === 'precipitation' ? status : 'signal',
+      label: status === 'precipitation' ? label : 'No visible change reported' };
+  }
+  if (row.method === 'SEC-ICP-MS' && row.challenge_agent === 'albumin' && row.transformation_type === 'matrix_interaction_unspecified') {
+    return { group: 'Protein association', tone: 'signal', label: 'Protein-bound metal detected' };
+  }
+  const optical = ['UV-Vis', 'Fluorescence', 'FTIR', 'Ellman (DTNB) UV-Vis'].includes(row.method);
   if (!optical && row.method !== 'Conductivity') {
     return { group: 'Chemical stability', tone: status, label, chemical: true };
   }
   const group = optical ? 'Optical signal' : 'Conductivity';
   const retained = row.method === 'Fluorescence' ? 'Emission retained'
     : row.method === 'UV-Vis' ? 'Absorption profile retained'
+    : row.method === 'FTIR' ? 'IR bands retained'
     : optical ? 'Probe signal retained' : 'Conductivity retained';
   if (status === 'precipitation') return { group, tone: status, label };
   return { group, tone: 'signal', label: status === 'stable' ? retained
@@ -2625,7 +2696,7 @@ function stabilitySummary(rows) {
     if (!items.has(key)) items.set(key, { context, tone, label, methods: new Set() });
     items.get(key).methods.add(row.method);
   }
-  const blocks = ['Chemical stability', 'Optical signal', 'Conductivity'].filter(g => groups.has(g)).map(group => {
+  const blocks = ['Chemical stability', 'Optical signal', 'Conductivity', 'Solution appearance', 'Protein association'].filter(g => groups.has(g)).map(group => {
     const items = [...groups.get(group).values()];
     // Large series: count observations by outcome without pooling durations across compounds.
     const compact = items.length > 3;
@@ -2643,6 +2714,7 @@ function stabilitySummary(rows) {
   });
   const notes = [];
   if (groups.has('Optical signal')) notes.push('Optical measurements alone cannot confirm that the complex remains intact.');
+  if (groups.has('Solution appearance')) notes.push('Solution appearance alone cannot confirm molecular integrity.');
   if (groups.has('Conductivity')) notes.push('Conductivity measures ionic changes in solution.');
   if (compounds.size === 1 && rows.some(r => r.stage === 'photo_challenge' && r.intended_transformation === 'YES'
       && r.transformation_type === 'ligand_exchange_or_release' && r.product_identity_confirmed === 'YES'
@@ -3230,7 +3302,7 @@ async function compoundPage(id) {
   <p class="crumbs"><a href="#/">Home</a> / <a href="#/compounds">Compounds</a> / <a href="#/compounds?metal=${esc(metalsOf(c.m)[0])}">${esc(c.m)}</a> / ${id}</p>
   <p><a class="btn ghost" id="back-to-results" href="${esc(catalogReturn ?? '#/compounds')}"><span aria-hidden="true">←</span> Back to results</a></p>
   <div class="chead">
-    <div class="struct" style="aspect-ratio:21/17"><img src="${structureUrl(id)}" alt="" onerror="this.outerHTML='<span>No structure drawn</span>'"></div>
+    ${structureImage(id, c.name ?? id, false)}
     <div>
       <div class="idrow">${heading ? `<span class="oidbig">${id}</span>` : `<h1 class="oidbig">${id}</h1>`}<button class="copy" data-copy="${id}">copy ID</button>${c.kt !== 'structure' ? '<span class="badge other">matched by ligands</span>' : ''}</div>
       ${heading ? `<h1>${heading}</h1>` : ''}

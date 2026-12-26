@@ -121,6 +121,7 @@ footer nav a{font-size:inherit;color:var(--accent2)}
 .struct{background:#fff;border-radius:14px;aspect-ratio:6/5;display:grid;place-items:center;overflow:hidden}
 .struct img{width:100%;height:100%;object-fit:contain;animation:fadein .5s}
 .struct span{color:#888;font-size:12px}
+.chead .struct{aspect-ratio:21/17}
 @keyframes fadein{from{opacity:0;transform:scale(.96)}}
 .daylabel{min-width:0}
 
