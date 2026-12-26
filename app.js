@@ -2580,7 +2580,11 @@ function relatedResearchPage() {
 const MECHANISTIC_TITLE = 'Mechanistic evidence';
 
 function studyData(c, mechanistic = []) {
-  const dark = c.ic50.filter(r => (r[IC50_DARK] ?? r.IC50_Dark_value) != null);
+  // Comparators have their own fields. Adapt them for the table only, without
+  // inferring a dark exposure or creating a second phototoxicity measurement.
+  const dark = c.ic50.map(row => row.role === 'study_control' ? {
+    ...row, [IC50_DARK]: row.IC50, IC50_Dark_value: row.IC50_value,
+  } : row).filter(r => (r[IC50_DARK] ?? r.IC50_Dark_value) != null);
   const light = c.ic50.filter(r => (r[IC50_LIGHT] ?? r.IC50_Light_value) != null);
   const inVivo = IV.some(k => c[k].length);
   const solubility = c.solubility ?? [];
@@ -3191,7 +3195,7 @@ function bindMechanisticFilters(rows, filters = { query: '', type: '', cellLine:
 }
 
 function studySectionMarkup({ dark, light, inVivo, logp, solubility, stability, mechanistic }) {
-  return `${dark.length ? cytotoxicitySection('ic', 'Cytotoxicity', 'in the dark', 'var(--accent2)', dark.some(r => r.comparison && ic50Term(r.comparison.value, r.comparison.numeric).value > 0)) : ''}
+  return `${dark.length ? cytotoxicitySection('ic', 'Cytotoxicity', dark.some(r => r.role === 'study_control') ? 'including study controls' : 'in the dark', 'var(--accent2)', dark.some(r => r.comparison && ic50Term(r.comparison.value, r.comparison.numeric).value > 0)) : ''}
   ${light.length ? cytotoxicitySection('photo', PHOTO_LABEL, 'under irradiation', '#ffd166') : ''}
   ${inVivo ? ivSection() : ''}
   ${logp.length ? `<section class="sec" id="lp">${studyHeading(sectionIcon('lp') + 'Lipophilicity')}<p class="sub">${logp.length} experimental measurement${logp.length === 1 ? '' : 's'} from ${datasetPaperLink('MetalLipoDB')}. Hover over a point for conditions and source.</p><div id="lpPlot"></div><div class="dtab record-table lp-table" id="lpTab"></div></section>` : ''}
@@ -3489,9 +3493,26 @@ function cytotoxicityTable(container, cols) {
     const sortKey = cols.find(([key]) => key === sk)?.[3] ?? sk;
     return sk == null ? rows : rows.slice().sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (x == null) - (y == null) || (x < y ? -dir : x > y ? dir : 0); });
   };
-  const draw = () => {
+  const pageSize = 500;
+  const pager = document.createElement('div');
+  pager.className = 'record-controls';
+  container.after(pager);
+  let page = 0;
+  const draw = (next = 0) => {
+    page = next;
+    const start = page * pageSize;
+    pager.hidden = rows.length <= pageSize;
+    pager.innerHTML = pager.hidden ? '' : `
+      <button class="btn" type="button" data-prev ${page ? '' : 'disabled'}>Previous</button>
+      <span role="status">Rows ${start + 1}–${Math.min(start + pageSize, rows.length)} of ${rows.length}</span>
+      <button class="btn" type="button" data-next ${start + pageSize >= rows.length ? 'disabled' : ''}>Next</button>`;
+    if (!pager.hidden) {
+      $('[data-prev]', pager).onclick = () => draw(page - 1);
+      $('[data-next]', pager).onclick = () => draw(page + 1);
+    }
+    container.scrollTop = 0;
     container.innerHTML = `<table><tr>${cols.map(([k, l]) => `<th data-k="${k}">${l}${sk === k ? (dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr>` +
-      orderedRows().map(x => `<tr data-measurement="${x.rowId}" tabindex="-1"${x.rowId === selected ? ' class="ic-selected"' : ''}>` + cols.map(([k, , num, , render]) => `<td class="${num ? 'num' : ''}">${render ? render(x) : /doi/i.test(k) && x[k] ? doi(x[k]) : esc(num ? fmt(x[k], 3) : x[k] ?? '')}</td>`).join('') + '</tr>').join('') + '</table>';
+      orderedRows().slice(start, start + pageSize).map(x => `<tr data-measurement="${x.rowId}" tabindex="-1"${x.rowId === selected ? ' class="ic-selected"' : ''}>` + cols.map(([k, , num, , render]) => `<td class="${num ? 'num' : ''}">${render ? render(x) : /doi/i.test(k) && x[k] ? doi(x[k]) : esc(num ? fmt(x[k], 3) : x[k] ?? '')}</td>`).join('') + '</tr>').join('') + '</table>';
     container.querySelectorAll('th').forEach(th => th.onclick = () => { dir = sk === th.dataset.k ? -dir : 1; sk = th.dataset.k; draw(); });
   };
   return {
@@ -3500,9 +3521,12 @@ function cytotoxicityTable(container, cols) {
       rows = next;
       selected = null;
       draw();
-      container.scrollTop = 0;
     },
     reveal(rowId) {
+      const index = orderedRows().findIndex(r => r.rowId === rowId);
+      if (index < 0) return;
+      const target = Math.floor(index / pageSize);
+      if (target !== page) draw(target);
       const row = $(`tr[data-measurement="${rowId}"]`, container);
       if (!row) return;
       selected = rowId;
@@ -3638,6 +3662,9 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
     ['Irradiation_Time(minutes)', 'Irradiation, min', 'min irradiation'],
     ['Irradiation_Power(W*m^-2)', 'Irradiance, W/m²', 'W/m²'],
   ];
+  const hasControls = rows.some(r => r.role === 'study_control');
+  const role = r => r.role === 'study_control' ? 'study_control' :
+    r.paperCompound?.materialType === 'Organic control' ? 'organic_control' : 'test_compound';
   const entries = rows.map((r, rowId) => {
     const type = cytoType(r);
     const typeLabel = cytoLabel(type);
@@ -3681,11 +3708,13 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
         bounded,
       };
     }
-    const measurement = { ...r, [raw]: value, rowId, ...ratio };
+    const measurement = { ...r, [raw]: value, rowId, ...ratio, measurementRole: role(r) };
     return { line, exposure, type, points: points.filter(Boolean), lane, measurement };
   });
   const measurements = cytotoxicityTable($(`#${id}Tab`), [
-    ['Abbreviation_in_the_article', 'Name', false, null, studyNameCell], ['Cell_line', 'Cell line'], ['Time(h)', 'Exposure, h', 1],
+    ['Abbreviation_in_the_article', 'Name', false, null, studyNameCell],
+    ...(hasControls ? [['measurementRole', 'Role', false, null, r => r.measurementRole.replace('_', ' ')]] : []),
+    ['Cell_line', 'Cell line'], ['Time(h)', 'Exposure, h', 1],
     ['Type', 'Type', false, null, r => esc(cytoLabel(cytoType(r)))],
     [raw, 'Value, µM', false, numeric, row => {
       const comparison = row.comparison;
@@ -3717,26 +3746,27 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
       ${times.map((time, i) => `<option value="${i}">${time ? esc(time) + ' h' : 'Not reported'}</option>`).join('')}
     </select></label>` : '') + (canCompare ? `<label>View <select data-ic-view>
       <option value="paired" selected>Dark vs Light</option><option value="light">Light only</option>
-    </select></label>` : '') + '<span role="status"></span>';
+    </select></label>` : '') + '<span role="status" style="white-space:normal"></span>';
   }
   const download = csvButton($(`#${id} > .study-heading`));
   download.onclick = () => {
     const rows = measurements.orderedRows();
-    const includeRoles = rows.some(row => row.paperCompound?.materialType === 'Organic control');
+    const includeRoles = hasControls || rows.some(row => row.paperCompound?.materialType === 'Organic control');
     const includeStoichiometry = rows.some(row => row.counterion_stoichiometry);
+    const includeComparison = !photo && rows.some(row => row.comparison);
     downloadCSV(`${scope}-${photo ? 'photocytotoxicity' : 'cytotoxicity'}.csv`, [
       'OBMD_ID', 'Measurement_ID', 'Name_in_article', 'Cell_line', 'Exposure_h', 'Type',
       'Reported_value', 'Numeric_value', 'Unit', 'Counterion', 'Method', 'Notes', 'DOI', 'Year',
       ...(includeRoles ? ['Measurement_role'] : []),
       ...(photo ? ['Dark_reported_value', 'Phototoxicity_index', ...conditions.map(([key]) => key)]
-        : ['Cisplatin_OBMD_ID', 'Cisplatin_reported_value']),
+        : includeComparison ? ['Cisplatin_OBMD_ID', 'Cisplatin_reported_value'] : []),
       ...(includeStoichiometry ? ['Counterion_stoichiometry'] : []),
     ], rows.map(row => [
       row.paperCompound?.materialType === 'Organic control' ? '' : row.paperCompound?.id ?? compoundId, row.Measurement_ID, row.Abbreviation_in_the_article, row.Cell_line, row['Time(h)'], cytoType(row),
       row[raw], row[numeric], 'µM', row.Counterion, row.Method, row.Notes, row.DOI, row.Year,
-      ...(includeRoles ? [row.paperCompound?.materialType === 'Organic control' ? 'organic_control' : 'test_compound'] : []),
+      ...(includeRoles ? [role(row)] : []),
       ...(photo ? [row[IC50_DARK] ?? row.IC50_Dark_value, row.pi === '–' ? null : row.pi, ...conditions.map(([key]) => row[key])]
-        : [row.comparison?.compound_id, row.comparison?.value]),
+        : includeComparison ? [row.comparison?.compound_id, row.comparison?.value] : []),
       ...(includeStoichiometry ? [row.counterion_stoichiometry] : []),
     ]));
   };
@@ -3762,7 +3792,9 @@ function showCytotoxicity(rows, photo, compoundId, scope) {
       return { label: `${line} (${lanes.length})`, lanes, pts: lanes.flatMap(lane => lane.points) };
     }).filter(group => !paired || group.lanes.length);
     const total = $('[role="status"]', controls);
-    if (total) total.textContent = `${visible.length} of ${typeEntries.length} measurements`;
+    if (total) total.textContent = `${visible.length} of ${typeEntries.length} measurements` +
+      (!photo && groups.length > 30 ? ' · Chart shows the 30 most frequent cell lines' : '') +
+      (visible.length > 500 ? ' · CSV includes all filtered rows' : '');
     download.disabled = !visible.length;
     measurements.replace(visible.map(e => e.measurement));
     svg.parentElement.classList.toggle('is-paired', paired);
