@@ -730,20 +730,13 @@ function loadComplexIndex() {
   }).catch(error => { complexIndexLoading = null; throw error; });
   return complexIndexLoading;
 }
-let coreCountsLoading;
-function loadCoreCounts() {
-  coreCountsLoading ??= fetch('coordination_cores.json?v=15').then(response => {
-    if (!response.ok) throw new Error('The coordination core index could not load.');
+let scaffoldLayoutsLoading;
+function loadScaffoldLayouts() {
+  scaffoldLayoutsLoading ??= fetch('scaffold_layouts.json?v=22f3dcfe3955').then(response => {
+    if (!response.ok) throw new Error('Could not load scaffold layouts.');
     return response.json();
-  }).then(index => {
-    const counts = new Map();
-    for (const ids of Object.values(index)) {
-      const published = new Set(ids.filter(id => Object.hasOwn(BY, id)));
-      for (const id of published) counts.set(id, published.size);
-    }
-    return counts;
-  }).catch(error => { coreCountsLoading = null; throw error; });
-  return coreCountsLoading;
+  }).catch(error => { scaffoldLayoutsLoading = null; throw error; });
+  return scaffoldLayoutsLoading;
 }
 async function exactComplexSearch(smiles) {
   const rdkit = await loadRDKit();
@@ -2125,30 +2118,8 @@ function catalog(q, mechanistic) {
   const drawingModal = $('#dmodal');
   const drawingStatus = $('#ketcher-status');
   const drawingScaffold = $('#drawing-scaffold');
-  let scaffoldStructures;
   let drawingInput, drawingReadOnly = false, drawingBusy = false, drawingUpdate = 0;
-  const scaffoldTemplate = async tag => {
-    const [rdkit, index, coreCounts] = await Promise.all([loadRDKit(), loadComplexIndex(), loadCoreCounts()]);
-    const templateId = SCAFFOLDS.find(scaffold => scaffold.id === tag)?.templateId;
-    scaffoldStructures ??= new Map(Object.entries(index)
-      .filter(([smiles]) => hasDativeBonds(smiles))
-      .flatMap(([smiles, ids]) => ids.map(id => [id, smiles])));
-    const candidates = C.filter(c => c.scaffolds?.includes(tag) && scaffoldStructures.has(c.id))
-      .sort((a, b) => Number(b.id === templateId) - Number(a.id === templateId) ||
-        (coreCounts.get(b.id) ?? 0) - (coreCounts.get(a.id) ?? 0) ||
-        (a.mw ?? Infinity) - (b.mw ?? Infinity) || a.id.localeCompare(b.id));
-    for (const candidate of candidates) {
-      const smiles = scaffoldStructures.get(candidate.id);
-      const molecule = rdkit.get_mol(smiles);
-      if (!molecule) continue;
-      try {
-        if (editorMolfile(rdkit, molecule, molecule.get_v3Kmolblock()).preserved) return smiles;
-      } finally {
-        molecule.delete();
-      }
-    }
-    throw new Error('No editable example is available for this scaffold.');
-  };
+  const scaffoldBlocks = new Map();
   const drawingFormat = (input = drawingInput) => hasDativeBonds(input) ? 'MOLFILE' : 'SMILES';
   const kRender = async (input = drawingInput, replace = false) => {
     const format = drawingFormat(input);
@@ -2164,7 +2135,7 @@ function catalog(q, mechanistic) {
         if (!mol) throw new Error('Invalid coordination SMILES.');
         try {
           const canonical = mol.get_smiles();
-          const layout = await loadEditorLayout(canonical);
+          const layout = scaffoldBlocks.get(input) ?? await loadEditorLayout(canonical);
           if (!layout) message = 'metal2d layout unavailable. Showing the RDKit layout.';
           const prepared = editorMolfile(rdkit, mol, layout ?? mol.get_v3Kmolblock());
           molecule = prepared.molfile;
@@ -2255,8 +2226,13 @@ function catalog(q, mechanistic) {
     const current = () => kf.isConnected && !drawingModal.hidden && update === drawingUpdate;
     drawingScaffold.disabled = true;
     try {
-      const smiles = await scaffoldTemplate(tag);
+      const template = (await loadScaffoldLayouts())[tag];
       if (!current()) return;
+      if (!template?.smiles || !template.molfile?.includes('V3000')) {
+        throw new Error('No editable example is available for this scaffold.');
+      }
+      const { smiles, molfile } = template;
+      scaffoldBlocks.set(smiles, molfile);
       if (kf.contentWindow.ketcher) await kRender(smiles, true);
       else openDrawing(smiles);
     } catch (error) {
