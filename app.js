@@ -52,7 +52,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=91`);
+  const response = await fetch(`c/${id}.json?v=98`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -594,7 +594,7 @@ async function route() {
   stopSectionTracking = null;
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=99').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=103').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   highlightNavigation(path, q);
@@ -2778,13 +2778,14 @@ function stabilityReadout(row) {
   if (row.method === 'SEC-ICP-MS' && row.challenge_agent === 'albumin' && row.transformation_type === 'matrix_interaction_unspecified') {
     return { group: 'Protein association', tone: 'signal', label: 'Protein-bound metal detected' };
   }
-  const optical = ['UV-Vis', 'Fluorescence', 'FTIR', 'Ellman (DTNB) UV-Vis'].includes(row.method);
+  const optical = ['CD', 'UV-Vis', 'Fluorescence', 'FTIR', 'Ellman (DTNB) UV-Vis'].includes(row.method);
   if (!optical && row.method !== 'Conductivity') {
     return { group: 'Chemical stability', tone: status, label, chemical: true };
   }
   const group = optical ? 'Optical signal' : 'Conductivity';
   const retained = row.method === 'Fluorescence' ? 'Emission retained'
     : row.method === 'UV-Vis' ? 'Absorption profile retained'
+    : row.method === 'CD' ? 'CD profile retained'
     : row.method === 'FTIR' ? 'IR bands retained'
     : optical ? 'Probe signal retained' : 'Conductivity retained';
   if (status === 'precipitation') return { group, tone: status, label };
