@@ -663,7 +663,7 @@ function home() {
     <div class="dsets">
       <div class="dset" data-has="ic50"><p class="eyebrow">MetalCytoToxDB</p><h3>Cytotoxicity</h3><p>IC50 in the dark and under irradiation, with cell line, exposure time and cisplatin reference.</p><b>${ic.toLocaleString('en')}</b><small>compounds</small></div>
       <div class="dset" data-has="logp"><p class="eyebrow">MetalLipoDB</p><h3>Lipophilicity</h3><p>Experimental logP and logD with method, aqueous phase, pH and temperature.</p><b>${lp.toLocaleString('en')}</b><small>compounds</small></div>
-      <div class="dset" data-has="efficacy"><p class="eyebrow">In vivo</p><h3>Living models</h3><p>Tumour growth inhibition, acute toxicity, organ effects, biodistribution, PK and survival.</p><b>${iv.toLocaleString('en')}</b><small>compounds</small></div>
+      <div class="dset" data-has="invivo"><p class="eyebrow">In vivo</p><h3>Living models</h3><p>Tumour growth inhibition, acute toxicity, organ effects, biodistribution, PK and survival.</p><b>${iv.toLocaleString('en')}</b><small>compounds</small></div>
     </div>
   </section>
   <section class="panel">
@@ -882,7 +882,7 @@ const STRUCTURE_MODES = [
 ];
 const isComplexMode = mode => mode === 'complex' || mode === 'core';
 const VISIBLE_SCAFFOLDS = 3;
-const FILTER_KIND = { ...KIND, efficacy: 'in vivo', ic50: 'IC₅₀', photo: PHOTO_SHORT_LABEL, mp: 'MP', mechanistic: 'Mechanistic' };
+const FILTER_KIND = { ...KIND, invivo: 'In vivo', efficacy: 'Antitumor efficacy', organs: 'Organ toxicity', biomarkers: 'Safety biomarkers', biodist: 'Biodistribution', pk: 'Pharmacokinetics', ic50: 'IC₅₀', photo: PHOTO_SHORT_LABEL, mp: 'MP', mechanistic: 'Mechanistic' };
 const FILTER_DATA_ORDER = [...COMPOUND_DATA_ORDER, 'stability', 'mp'];
 const FILTER_TITLES = { ic50: 'Includes all cellular endpoints with a 50 index', mp: 'Melting Point', stability: 'Experimental stability observations' };
 function paperDataBadges(doi, kinds = IDX.paper_data?.[doi]) {
@@ -1117,6 +1117,7 @@ const icInRange = (st, value, range) => st.icRange
   ? st.icRange === (range ?? rangeFor(value, IC50_RANGES))
   : (st.lo == null || value >= st.lo) && (st.hi == null || value <= st.hi);
 const hasData = (c, k, mechanistic) => {
+  if (k === 'invivo') return hasIV(c);
   if (k === 'approved') return APPROVAL_KINDS.some(kind => c.clinical?.[kind]);
   if (k === 'ic50') return Object.entries(cytoCounts(c)).some(([type, count]) => count > 0 && isCellular50(type));
   if (k === 'mechanistic') return Boolean(mechanistic?.compounds?.[c.id]?.length);
@@ -1179,7 +1180,9 @@ function catalog(q, mechanistic) {
   const context = catalogContext(q, IDX, PM, mechanistic);
   const { C, LN, ORG, CS, publicationsByCompound, journalNames, paperEntries, metalCounts, oxOptions,
     requestedSort, requestedPaperSort, st } = context;
-  const dataKinds = localOrcid ? [...FILTER_DATA_ORDER, 'mechanistic'] : FILTER_DATA_ORDER;
+  const dataChip = (k, name = FILTER_KIND[k]) => `<button type="button" class="chip" data-k="${k}" aria-pressed="${st.has.has(k)}"${FILTER_TITLES[k] ? ` title="${FILTER_TITLES[k]}"` : ''}><span class="facet-label">${dataIcon(k)}${esc(name)}</span> <span class="facet-count"></span></button>`;
+  const ivSelected = () => st.has.has('invivo') || IV.some(k => st.has.has(k));
+  if (IV.some(k => st.has.has(k))) st.has.delete('invivo');
   if (cachedStructureSearch?.smi === CS.smi && cachedStructureSearch.mode === CS.mode && cachedStructureSearch.thr === CS.thr) {
     CS.res = cachedStructureSearch.res;
   }
@@ -1246,7 +1249,19 @@ function catalog(q, mechanistic) {
       ${countedFilter('fnuclearity', 'Nuclearity')}
       ${countedFilter('fcomposition', 'Metal composition')}
       <p class="flab">Has data</p>
-      <div class="chips has" id="hchips">${dataKinds.map(k => `<button type="button" class="chip ${st.has.has(k) ? 'on' : ''}" data-k="${k}" aria-pressed="${st.has.has(k)}"${FILTER_TITLES[k] ? ` title="${FILTER_TITLES[k]}"` : ''}><span class="facet-label">${dataIcon(k)}${esc(FILTER_KIND[k])}</span> <span class="facet-count"></span></button>`).join('')}</div>
+      <div class="chips has" id="hchips">
+        ${['ic50', 'photo', 'logp'].map(k => dataChip(k)).join('')}
+        <button type="button" class="chip" id="iv-toggle" aria-expanded="${ivSelected()}" aria-controls="iv-options">
+          <span class="facet-label">${dataIcon('efficacy')}In vivo</span><span class="facet-count"></span>
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+        </button>
+        <div id="iv-options" role="group" aria-label="In vivo data">
+          ${dataChip('invivo', 'Any in vivo data')}
+          ${['efficacy', 'survival', 'toxicity', 'pk', 'biodist', 'organs', 'biomarkers'].map(k => dataChip(k)).join('')}
+        </div>
+        ${['solubility', 'stability', 'mp'].map(k => dataChip(k)).join('')}
+        ${localOrcid ? dataChip('mechanistic') : ''}
+      </div>
       ${localOrcid && !mechanistic ? '<p class="smsg" role="status">Mechanistic evidence could not be loaded.</p>' : ''}
       <p class="flab" id="clinicalFilterLabel">Clinical status</p>
       <div class="chips has" id="clinicalFilters" role="group" aria-labelledby="clinicalFilterLabel">${Object.entries(CLINICAL_FILTERS).map(([k, name]) => `<button type="button" class="chip ${st.has.has(k) ? 'on' : ''}" data-k="${k}" aria-pressed="${st.has.has(k)}"${k === 'approved' ? ' title="Approved in any country"' : ''}><span class="facet-label">${dataIcon(k)}${name}</span> <span class="facet-count"></span></button>`).join('')}</div>
@@ -1401,6 +1416,8 @@ function catalog(q, mechanistic) {
   };
   const metalChips = $('#mchips');
   const metalButtons = [...metalChips.querySelectorAll('[data-m]')];
+  const ivToggle = $('#iv-toggle');
+  ivToggle.onclick = () => ivToggle.setAttribute('aria-expanded', ivToggle.getAttribute('aria-expanded') !== 'true');
   const dataButtons = $('#catalog-picker').querySelectorAll('[data-k]');
   const scaffoldLibrary = $('#scaffold-library');
   const scaffoldLibraryToggle = $('#scaffold-library-toggle');
@@ -1734,6 +1751,8 @@ function catalog(q, mechanistic) {
       setOptions(oxSelect, [['', 'All states'], ...options.map(value =>
         [value, `${st.metal}(${OXIDATION_ROMAN[value] ?? value})`])], oxidation, st.ox);
     }
+    ivToggle.classList.toggle('on', ivSelected());
+    setChipCount(ivToggle, ivSelected() ? rows.length : rows.filter(hasIV).length);
     for (const button of dataButtons) {
       const kind = button.dataset.k;
       const selected = st.has.has(kind);
@@ -2050,9 +2069,11 @@ function catalog(q, mechanistic) {
     };
   }
   $('#hchips').onclick = $('#clinicalFilters').onclick = e => {
-    const b = e.target.closest('.chip');
+    const b = e.target.closest('[data-k]');
     if (!b) return;
     const k = b.dataset.k;
+    if (k === 'invivo') IV.forEach(kind => st.has.delete(kind));
+    if (IV.includes(k)) st.has.delete('invivo');
     if (st.has.has(k)) st.has.delete(k);
     else st.has.add(k);
     updateCatalogUrl();

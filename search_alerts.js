@@ -154,6 +154,7 @@ async function matchAlertMeasurements(route, measurements, index, metadata, comp
   }
   const { baseOK, facets, matchesPaperQuery, assayOK } = catalogCriteria(context);
   const requiredKinds = [...st.has].filter(kind => kind !== 'mechanistic' && Object.hasOwn(FILTER_KIND, kind));
+  if (requiredKinds.includes('invivo')) requiredKinds.push(...IV);
   const ic = hasICFilter(st);
   const compoundMatches = new Map();
   return measurements.filter(([, compoundId, kind, doi, assay]) => {
