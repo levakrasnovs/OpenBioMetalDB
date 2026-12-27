@@ -52,7 +52,7 @@ const pRef = (d, n) => {
 const cache = {};
 async function loadCompound(id) {
   if (cache[id]) return cache[id];
-  const response = await fetch(`c/${id}.json?v=90`);
+  const response = await fetch(`c/${id}.json?v=91`);
   if (!response.ok) throw new Error(`Could not load ${id}`);
   return cache[id] = await response.json();
 }
@@ -93,13 +93,27 @@ themeButton.onclick = () => {
 
 const menuToggle = $('#menu-toggle'), headerMenu = $('#header-menu');
 const menuIsOpen = () => menuToggle.getAttribute('aria-expanded') === 'true';
-const closeMenu = () => menuToggle.setAttribute('aria-expanded', 'false');
+const datasets = $('#datasets');
+const closeMenu = () => {
+  datasets.open = false;
+  menuToggle.setAttribute('aria-expanded', 'false');
+};
+datasets.addEventListener('focusout', event => {
+  if (event.relatedTarget && !datasets.contains(event.relatedTarget)) datasets.open = false;
+});
 menuToggle.onclick = () => menuToggle.setAttribute('aria-expanded', String(!menuIsOpen()));
 document.addEventListener('click', event => {
+  if (!event.target.closest('#datasets') || event.target.closest('#datasets a')) datasets.open = false;
   if (menuIsOpen() && (!event.target.closest('#header-menu, #menu-toggle') || event.target.closest('#header-menu a'))) closeMenu();
 });
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || !menuIsOpen()) return;
+  if (event.key !== 'Escape') return;
+  if (datasets.open) {
+    datasets.open = false;
+    datasets.querySelector('summary').focus();
+    return;
+  }
+  if (!menuIsOpen()) return;
   closeMenu();
   menuToggle.focus();
 });
@@ -427,7 +441,7 @@ const clinicalPhaseLabel = phase => phase ? `Max phase ${esc(phase)}` : CLINICAL
 const dataIcon = kind => DATA_ICONS[kind] ? `<span aria-hidden="true">${DATA_ICONS[kind]}</span> ` : '';
 const SECTION_DATA_KIND = { ic: 'ic50', photo: 'photo', iv: 'efficacy', lp: 'logp', mp: 'mp', solubility: 'solubility', stability: 'stability', mechanistic: 'mechanistic' };
 const sectionIcon = id => dataIcon(SECTION_DATA_KIND[id]);
-const IV = ['efficacy', 'toxicity', 'pk', 'survival', 'organs', 'biodist', 'biomarkers'];
+const IV = ['efficacy', 'survival', 'toxicity', 'pk', 'biodist', 'organs', 'biomarkers'];
 const hasIV = c => IV.some(k => c.k[k]);
 const label = c => c.name ?? c.id;
 const gzipStructures = document.documentElement.dataset.structureEncoding === 'gzip';
@@ -574,13 +588,16 @@ function paperDoiForQuery(query, index = IDX) {
 }
 const followsLink = event => !event.defaultPrevented && event.button === 0 &&
   !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+let stopSectionTracking;
 async function route() {
+  stopSectionTracking?.();
+  stopSectionTracking = null;
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=98').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=99').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
+  highlightNavigation(path, q);
   if (path.startsWith('/c/')) {
     const source = path.slice(3);
     const canonical = IDX.compound_aliases?.[source] ?? source;
@@ -610,26 +627,67 @@ async function route() {
   if (path === '/data') return dataPage();
   if (path === '/account') return accountPage();
   if (path === '/related-research') return relatedResearchPage();
-  scrollTo(0, 0); home();
+  const hash = location.hash;
+  const evidence = await loadMechanisticData();
+  if (location.hash === hash) { scrollTo(0, 0); home(evidence); }
 }
 addEventListener('hashchange', route);
 route();
 
 const counter = (b, target) => { const t0 = performance.now(); const step = t => { const p = Math.min(1, (t - t0) / 1500); b.textContent = Math.round(target * (1 - Math.pow(1 - p, 3))).toLocaleString('en'); if (p < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); };
 
+const datasetInfo = {
+  ic50: ['Cytotoxicity', 'Cellular IC₅₀ values by cell line and exposure time.'],
+  photo: ['Photocytotoxicity', 'Activity under irradiation and in the dark.'],
+  invivo: ['In vivo studies', 'Efficacy, safety and drug distribution in animal models.'],
+  mechanistic: ['Mechanistic evidence', 'Biomolecular interactions and cellular responses.'],
+  logp: ['Lipophilicity', 'Experimental logP and logD values.'],
+  solubility: ['Solubility', 'Solubility measurements in different media.'],
+  stability: ['Chemical stability', 'Changes in solution over time.'],
+  mp: ['Melting points', 'Melting points reported without a decomposition qualifier.'],
+  efficacy: ['Antitumor efficacy'], survival: ['Survival'], toxicity: ['Acute toxicity'],
+  pk: ['Pharmacokinetics'], biodist: ['Biodistribution'], organs: ['Organ toxicity'], biomarkers: ['Safety biomarkers'],
+};
+const datasetURL = key => '#/compounds?has=' + key;
+const datasetIcon = key => dataIcon(key === 'invivo' ? 'efficacy' : key);
+const visibleDataset = key => key !== 'mechanistic' || localOrcid;
+const propertyKeys = ['logp', 'solubility', 'stability', 'mp'];
+$('#dataset-links').innerHTML = [
+  ['Biological activity', ['ic50', 'photo', 'mechanistic']],
+  ['Physicochemical properties', propertyKeys],
+  ['In vivo studies', ['invivo', ...IV]],
+].map(([group, keys]) => `<div><strong>${group}</strong>${keys.filter(visibleDataset).map(key =>
+  `<a href="${datasetURL(key)}">${datasetIcon(key)}${key === 'invivo' ? 'All in vivo data' : datasetInfo[key][0]}</a>`).join('')}</div>`).join('');
+
+function highlightNavigation(path, q) {
+  const papers = q.get('view') === 'papers';
+  const filtered = path === '/compounds' && !papers && q.has('has');
+  const current = path === '/compounds' ? papers ? '#/compounds?view=papers' :
+    filtered ? datasetURL(q.get('has')) : '#/compounds' : '#' + path;
+  datasets.querySelector('summary').classList.toggle('on', filtered);
+  headerMenu.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === current));
+}
+
 /* ---------- home ---------- */
-function home() {
+function home(evidence) {
   const S = IDX.stats, C = IDX.compounds;
-  const iv = C.filter(hasIV).length, ic = C.filter(c => c.k.ic50).length, lp = C.filter(c => c.k.logp).length;
+  const datasetCards = keys => keys.filter(visibleDataset)
+    .filter(key => key !== 'mechanistic' || evidence).map(key => {
+      const [name, description] = datasetInfo[key];
+      const count = C.filter(c => hasData(c, key, evidence)).length;
+      return `<a class="dset" href="${datasetURL(key)}"><h4>${datasetIcon(key)}${name}</h4>
+        <p>${description}</p><div><b>${count.toLocaleString('en')}</b><small>compounds</small></div></a>`;
+    }).join('');
   const recentPapers = Object.keys(IDX.papers).filter(doi => paperDate(PM[doi]))
     .sort(comparePaperDates).slice(0, 5);
   app.innerHTML = `
   <section class="hero">
     <div class="hero-text">
       <h1>Explore<br><span class="grad">metal complexes</span></h1>
-      <p class="lede">Cytotoxicity, lipophilicity and in vivo efficacy, toxicity, biodistribution and pharmacokinetics, curated from the primary literature and linked by one compound ID.</p>
+      <p class="lede">Chemical structures, physicochemical properties, <i>in vitro</i> activity and <i>in vivo</i> efficacy curated from primary research articles.</p>
       <form class="bigsearch" id="bs"><input type="search" id="bsq" placeholder="Name, OBMD ID, DOI…"><button>Search</button></form>
       <p class="hint">Try <a data-q="cisplatin">cisplatin</a> · <a data-q="NAMI-A">NAMI-A</a> · <a data-q="OBMD000028">OBMD000028</a> · <a data-q="Ir">Ir</a></p>
+      <div class="home-actions"><a class="btn ghost" href="#/compounds?draw=1">✎ Draw structure</a><a href="#/compounds">Browse compounds →</a></div>
     </div>
     <div class="hero-mouse">
       <div class="orbit">${['Pt', 'Ru', 'Ir', 'Au', 'Cu', 'Os'].map((m, i) => `<span class="el" style="--a:${i * 60}deg">${m}</span>`).join('')}</div>
@@ -638,16 +696,27 @@ function home() {
   </section>
   <section class="panel home-stats" aria-label="Dataset statistics">
     <div class="counters c5">
-      <div><b data-n="${S.compounds}">0</b><span>unique complexes (OBMD IDs)</span></div>
-      <div><b data-n="${S.ic50}">0</b><span>IC50 values</span></div>
-      <div><b data-n="${S.logp}">0</b><span>logP / logD values</span></div>
-      <div><b data-n="${S.efficacy}">0</b><span>in vivo efficacy records</span></div>
-      <div><b data-n="${S.papers}">0</b><span>papers</span></div>
+      <a href="#/compounds"><b data-n="${S.compounds}">0</b><span>unique complexes</span></a>
+      <a href="#/compounds?has=ic50"><b data-n="${S.ic50}">0</b><span>IC₅₀ values</span></a>
+      <a href="#/compounds?has=logp"><b data-n="${S.logp}">0</b><span>logP / logD values</span></a>
+      <a href="#/compounds?has=efficacy"><b data-n="${S.efficacy}">0</b><span>in vivo efficacy records</span></a>
+      <a href="#/compounds?view=papers"><b data-n="${S.papers}">0</b><span>papers</span></a>
     </div>
+  </section>
+  <section class="panel home-datasets">
+    <div class="sec-head"><h2>Explore datasets</h2></div>
+    <section class="dataset-group home-activity" aria-labelledby="activity-title">
+      <h3 id="activity-title">Biological Activity</h3>
+      <div class="dsets">${datasetCards(['ic50', 'photo', 'invivo', 'mechanistic'])}</div>
+    </section>
+    <section class="dataset-group home-properties" aria-labelledby="properties-title">
+      <h3 id="properties-title">Physicochemical Properties</h3>
+      <div class="dsets">${datasetCards(propertyKeys)}</div>
+    </section>
   </section>
   <section class="panel home-featured">
     <div class="sec-head"><h2>Most-studied complexes</h2>
-      <p>Ranked by publication count among complexes covered by all three datasets.</p></div>
+      <p>Ranked by publication count among complexes with cytotoxicity, lipophilicity and in vivo data.</p></div>
     <div class="grid" id="feat"></div>
   </section>
   ${recentPapers.length ? `<section class="panel home-papers" aria-labelledby="latest-papers">
@@ -656,30 +725,12 @@ function home() {
       <a class="btn ghost" href="#/compounds?view=papers">View all papers</a>
     </div>
     <div class="catalog-paper-results">${recentPapers.map(doi => paperResultRow(doi, IDX.papers[doi].length)).join('')}</div>
-  </section>` : ''}
-  <section class="panel">
-    <div class="sec-head"><h2>Three datasets, one registry</h2>
-      <p>Each unique complex ion gets a permanent OBMD ID. Salts are forms of the same compound.</p></div>
-    <div class="dsets">
-      <div class="dset" data-has="ic50"><p class="eyebrow">MetalCytoToxDB</p><h3>Cytotoxicity</h3><p>IC50 in the dark and under irradiation, with cell line, exposure time and cisplatin reference.</p><b>${ic.toLocaleString('en')}</b><small>compounds</small></div>
-      <div class="dset" data-has="logp"><p class="eyebrow">MetalLipoDB</p><h3>Lipophilicity</h3><p>Experimental logP and logD with method, aqueous phase, pH and temperature.</p><b>${lp.toLocaleString('en')}</b><small>compounds</small></div>
-      <div class="dset" data-has="invivo"><p class="eyebrow">In vivo</p><h3>Living models</h3><p>Tumour growth inhibition, acute toxicity, organ effects, biodistribution, PK and survival.</p><b>${iv.toLocaleString('en')}</b><small>compounds</small></div>
-    </div>
-  </section>
-  <section class="panel">
-    <div class="sec-head"><h2>Compounds by metal</h2></div>
-    <div class="ptable" id="ptable"></div>
-  </section>`;
+  </section>` : ''}`;
   app.querySelectorAll('[data-n]').forEach(b => counter(b, +b.dataset.n));
   $('#bs').onsubmit = e => { e.preventDefault(); go($('#bsq').value); };
   app.querySelectorAll('.hint a').forEach(a => a.onclick = () => go(a.dataset.q));
-  app.querySelectorAll('.dset').forEach(d => d.onclick = () => location.hash = '/compounds?has=' + d.dataset.has);
-  const byM = {}; C.forEach(c => metalsOf(c.m).forEach(m => byM[m] = (byM[m] || 0) + 1));
-  const mx = Math.max(...Object.values(byM));
-  $('#ptable').innerHTML = Object.entries(byM).filter(x => /^[A-Z][a-z]?$/.test(x[0])).sort((a, b) => b[1] - a[1])
-    .map(([m, n]) => `<a class="tile" href="#/compounds?metal=${m}" style="--h:${Math.sqrt(n / mx)};color:inherit;text-decoration:none"><b>${m}</b><span>${n.toLocaleString('en')}</span></a>`).join('');
   const score = c => (hasIV(c) ? 1 : 0) + (c.k.ic50 ? 1 : 0) + (c.k.logp ? 1 : 0);
-  $('#feat').innerHTML = C.filter(c => score(c) === 3).sort((a, b) => b.p - a.p).slice(0, 10).map(card).join('');
+  $('#feat').innerHTML = C.filter(c => score(c) === 3).sort((a, b) => b.p - a.p).slice(0, 5).map(card).join('');
 }
 function go(q) {
   q = (q || '').trim(); if (!q) return;
@@ -884,7 +935,7 @@ const isComplexMode = mode => mode === 'complex' || mode === 'core';
 const VISIBLE_SCAFFOLDS = 3;
 const FILTER_KIND = { ...KIND, invivo: 'In vivo', efficacy: 'Antitumor efficacy', organs: 'Organ toxicity', biomarkers: 'Safety biomarkers', biodist: 'Biodistribution', pk: 'Pharmacokinetics', ic50: 'IC₅₀', photo: PHOTO_SHORT_LABEL, mp: 'MP', mechanistic: 'Mechanistic' };
 const FILTER_DATA_ORDER = [...COMPOUND_DATA_ORDER, 'stability', 'mp'];
-const FILTER_TITLES = { ic50: 'Includes all cellular endpoints with a 50 index', mp: 'Melting Point', stability: 'Experimental stability observations' };
+const FILTER_TITLES = { ic50: 'Includes all cellular endpoints with a 50 index', mp: 'Melting points without a decomposition qualifier', stability: 'Experimental stability observations' };
 function paperDataBadges(doi, kinds = IDX.paper_data?.[doi]) {
   if (!kinds?.length) return '';
   return `<span class="mini-stats">${[...FILTER_DATA_ORDER, 'mechanistic'].filter(kind => kinds.includes(kind)).map(kind => {
@@ -1177,6 +1228,11 @@ function catalogCriteria({ index, metadata, st, CS, publicationsByCompound, jour
 }
 
 function catalog(q, mechanistic) {
+  const drawOnLoad = q.get('draw') === '1';
+  if (drawOnLoad) {
+    q.delete('draw');
+    history.replaceState(history.state, '', '#/compounds' + (q.size ? '?' + q : ''));
+  }
   const context = catalogContext(q, IDX, PM, mechanistic);
   const { C, LN, ORG, CS, publicationsByCompound, journalNames, paperEntries, metalCounts, oxOptions,
     requestedSort, requestedPaperSort, st } = context;
@@ -1257,7 +1313,7 @@ function catalog(q, mechanistic) {
         </button>
         <div id="iv-options" role="group" aria-label="In vivo data">
           ${dataChip('invivo', 'Any in vivo data')}
-          ${['efficacy', 'survival', 'toxicity', 'pk', 'biodist', 'organs', 'biomarkers'].map(k => dataChip(k)).join('')}
+          ${IV.map(k => dataChip(k)).join('')}
         </div>
         ${['solubility', 'stability', 'mp'].map(k => dataChip(k)).join('')}
         ${localOrcid ? dataChip('mechanistic') : ''}
@@ -1963,6 +2019,7 @@ function catalog(q, mechanistic) {
     if (st.scaffold) params.set('scaffold', st.scaffold); else params.delete('scaffold');
     if (resultView === 'papers') params.set('view', 'papers'); else params.delete('view');
     if (paperSort.value !== 'new') params.set('paperSort', paperSort.value); else params.delete('paperSort');
+    highlightNavigation('/compounds', params);
     const query = params.toString();
     history.replaceState(history.state, '', `#/compounds${query ? '?' + query : ''}`);
   };
@@ -2280,6 +2337,7 @@ function catalog(q, mechanistic) {
   $('#dclose').onclick = () => drawingModal.hidden = true;
   if (CS.smi && RD) preview();
   if (CS.smi && !CS.res) run(); else render();
+  if (drawOnLoad) $('#sdraw').click();
 }
 
 /* ---------- paper ---------- */
@@ -2368,10 +2426,12 @@ function showPaperData(container, compounds, materials, source, incomplete, { ro
       : [section]);
     const meltingPoints = selection.flatMap(c => c.meltingPoints);
     if (meltingPoints.length) sections.push(['mp', 'Melting Point']);
+    stopSectionTracking?.();
     target.innerHTML = studyNavigation(sections) + studySectionMarkup(data)
       + (meltingPoints.length ? meltingPointSection(meltingPoints, true) : '');
     bindSectionNavigation(target);
     fillStudySections(data, source, meltingPoints, mechanisticFilters);
+    stopSectionTracking = trackStudySections(target);
   };
   if (picker) picker.onchange = render;
   render();
@@ -2603,6 +2663,62 @@ function studyNavigation(sections) {
     `<a href="javascript:void(0)" data-to="#${id}">${kind ? dataIcon(kind) : sectionIcon(id)}${title}</a>`).join('')}</nav>`;
 }
 
+function trackStudySections(page) {
+  const header = $('.top');
+  const nav = $('.secnav', page);
+  const items = [...nav.querySelectorAll('a[data-to]')].map(link =>
+    ({ link, section: $(link.dataset.to, page) })).filter(item => item.section)
+    .sort((a, b) => a.section.compareDocumentPosition(b.section) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+  let current, bottomTarget, wasAtEnd = false;
+  function update() {
+    const line = nav.getBoundingClientRect().bottom + 24;
+    const atEnd = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+    let active = items.findLast(item => item.section.getBoundingClientRect().top <= line);
+    // Short sections may share the same final scroll position.
+    if (wasAtEnd && !atEnd) bottomTarget = null;
+    wasAtEnd = atEnd;
+    if (atEnd) {
+      const targetVisible = bottomTarget && bottomTarget.section.getBoundingClientRect().top >= nav.getBoundingClientRect().bottom - 2;
+      active = targetVisible ? bottomTarget : items.at(-1);
+    }
+    if (active === current) return;
+    current?.link.removeAttribute('aria-current');
+    current = active;
+    current?.link.setAttribute('aria-current', 'location');
+    if (current && nav.scrollWidth > nav.clientWidth) {
+      const link = current.link.getBoundingClientRect();
+      const bounds = nav.getBoundingClientRect();
+      if (link.left < bounds.left || link.right > bounds.right) {
+        nav.scrollLeft += link.left - bounds.left - (bounds.width - link.width) / 2;
+      }
+    }
+  }
+  function resize() {
+    page.style.setProperty('--header-height', header.offsetHeight + 'px');
+    page.style.setProperty('--section-offset', (header.offsetHeight + nav.offsetHeight + 10) + 'px');
+    update();
+  }
+  function onSectionClick(event) {
+    const target = event.target.closest('[data-to]');
+    if (!target) return;
+    const item = items.find(({ section }) => section.contains($(target.dataset.to, page)));
+    bottomTarget = item;
+    update();
+  }
+  page.addEventListener('click', onSectionClick);
+  const observer = new ResizeObserver(resize);
+  [page, nav, header].forEach(el => observer.observe(el));
+  addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', resize);
+  resize();
+  return () => {
+    observer.disconnect();
+    page.removeEventListener('click', onSectionClick);
+    removeEventListener('scroll', update);
+    removeEventListener('resize', resize);
+  };
+}
+
 function bindSectionNavigation(container) {
   container.querySelectorAll('[data-to]').forEach(a => {
     a.onclick = () => {
@@ -2621,6 +2737,12 @@ function studyHeading(title, level = 2) {
   return `<div class="study-heading"><h${level}>${title}</h${level}></div>`;
 }
 
+// Restrict subscripts to formulae and deuteration labels, preserving ratios and medium names.
+function solventLabel(text) {
+  return text?.replace(/\b(?:[HD]2O|C[HD]Cl3|C[HD]2Cl2|C[HD]3(?:CN|OD|OH|NO2|COOD|COOH)|Me2SO2?|NaClO4|NaHCO3|K[HD]2PO4|Na2HPO4|Na2CO3|NH4CO3|Et4NCl)\b|-d\d+\b/g,
+    formula => formula.replace(/\d/g, digit => '₀₁₂₃₄₅₆₇₈₉'[digit]));
+}
+
 function solubilitySection(rows) {
   const onPaper = !!rows[0].paperCompound;
   return `<section class="sec" id="solubility">
@@ -2629,7 +2751,7 @@ function solubilitySection(rows) {
       <table>
         <thead><tr>${onPaper ? '<th scope="col">Compound</th>' : ''}<th scope="col">Reported value</th><th scope="col">mol/L</th><th scope="col">Medium and conditions</th><th scope="col">Counterion</th><th scope="col">Method</th>${onPaper ? '' : '<th scope="col">Source</th>'}</tr></thead>
         <tbody>${rows.map(row => {
-          const conditions = [row.medium, row.cosolvent, row.pH && `pH ${row.pH}`, row.temperature_C && `${row.temperature_C} °C`].filter(Boolean);
+          const conditions = [solventLabel(row.medium), solventLabel(row.cosolvent), row.pH && `pH ${row.pH}`, row.temperature_C && `${row.temperature_C} °C`].filter(Boolean);
           return `<tr>
             ${onPaper ? `<td>${studyNameCell(row)}</td>` : ''}
             <td class="study-result">${esc([row.solubility_value, row.solubility_unit].filter(Boolean).join(' ') || '–')}</td>
@@ -2679,6 +2801,12 @@ function stabilityDuration(hours) {
   return hours + ' h';
 }
 
+// Format only isotope labels, leaving dimensionality (2D HSQC) and source data intact.
+function nmrLabel(text) {
+  return text.replace(/\b(?:1H|13C|15N|19F|31P|195Pt)\b/g,
+    isotope => isotope.replace(/\d/g, digit => '⁰¹²³⁴⁵⁶⁷⁸⁹'[digit]));
+}
+
 function stabilitySummary(rows) {
   const compounds = new Set(rows.map(r => r.paperCompound?.id));
   const groups = new Map();
@@ -2711,7 +2839,7 @@ function stabilitySummary(rows) {
     }) : items;
     return `<div class="stab-group"><strong>${group}</strong>${entries.map(item =>
       `<div class="stab-finding"><span class="stability-outcome stability-${item.tone}">${esc(item.label)}</span>
-        <span>${esc(item.context)}</span><span>${esc([...item.methods].join(', '))}</span></div>`).join('')}</div>`;
+        <span>${esc(solventLabel(item.context))}</span><span>${esc([...item.methods].map(nmrLabel).join(', '))}</span></div>`).join('')}</div>`;
   });
   const notes = [];
   if (groups.has('Optical signal')) notes.push('Optical measurements alone cannot confirm that the complex remains intact.');
@@ -2737,7 +2865,7 @@ function stabilitySection(rows) {
         <thead><tr>${onPaper ? '<th scope="col">Compound</th>' : ''}<th scope="col">Reported outcome</th><th scope="col">Stage and medium</th><th scope="col">Conditions</th><th scope="col">Method</th><th scope="col">Result</th><th scope="col">Source</th></tr></thead>
         <tbody>${rows.map(row => {
           const conditions = [
-            row.cosolvent,
+            solventLabel(row.cosolvent),
             row.pH && `pH ${row.pH}`,
             row.temperature_C && `${row.temperature_C} °C`,
             row.complex_conc_raw || (row.complex_conc_uM && `${row.complex_conc_uM} µM`),
@@ -2756,7 +2884,7 @@ function stabilitySection(rows) {
             ['Products observed', row.products_observed],
             ['Product identity confirmed', row.product_identity_confirmed],
             ['Limitations', row.limitations],
-            ['Reported method', row.method_description],
+            ['Reported method', row.method_description && nmrLabel(solventLabel(row.method_description))],
             ['Source location', row.source_locator],
           ].filter(([, value]) => value);
           const view = stabilityReadout(row);
@@ -2765,9 +2893,9 @@ function stabilitySection(rows) {
             <td><span class="stability-outcome stability-${view.tone}">${esc(view.label)}</span>
               <small>${view.chemical ? esc(stabilityLabel({}, row.outcome_class)) : view.group}</small>
               ${view.chemical && row.transformation_type && row.transformation_type !== 'none_detected' ? `<small>${esc(stabilityLabel({}, row.transformation_type))}</small>` : ''}</td>
-            <td>${esc(row.medium || '–')}<small>${esc(stabilityLabel(STABILITY_STAGE_LABELS, row.stage))}</small></td>
+            <td>${esc(solventLabel(row.medium) || '–')}<small>${esc(stabilityLabel(STABILITY_STAGE_LABELS, row.stage))}</small></td>
             <td>${esc(conditions.join(' · ') || '–')}</td>
-            <td>${esc(row.method || '–')}<small>${esc(stabilityLabel(STABILITY_EVIDENCE_LABELS, row.method_specificity))}</small></td>
+            <td>${esc(nmrLabel(row.method || '–'))}<small>${esc(stabilityLabel(STABILITY_EVIDENCE_LABELS, row.method_specificity))}</small></td>
             <td>${result ? `<strong>${esc(stabilityLabel({}, row.endpoint))}: ${esc(result)}</strong><br>` : ''}${esc(row.value_raw || (result ? '' : '–'))}</td>
             <td>${row.doi ? doi(canonicalPaperDoi(row.doi)) : '–'}
               ${details.length ? `<details class="stability-details"><summary>${row.limitations ? 'Details & limitations' : 'Details'}</summary><dl>${details.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl></details>` : ''}</td>
@@ -3208,7 +3336,7 @@ function fillStudySections({ c, dark, light, inVivo, logp, solubility, stability
   if (logp.length) showLipophilicity(logp, scope, c.id);
   if (solubility.length) setRecordCSV($('#solubility .dtab'), `${scope}-solubility`, solubility, c.id);
   if (stability.length) setRecordCSV($('#stability .dtab'), `${scope}-stability`, stability, c.id);
-  if (meltingPoints.length) setRecordCSV($('#mp .dtab'), `${scope}-melting-point`, meltingPoints, c.id);
+  if (meltingPoints.length) setRecordCSV($('#mp .dtab'), `${scope}-melting-points`, meltingPoints, c.id);
   if (mechanistic.length) bindMechanisticFilters(mechanistic, mechanisticFilters);
 }
 
@@ -3223,7 +3351,7 @@ function ionFormula(formula) {
 }
 
 function distinctMeltingPoints(rows) {
-  const key = row => JSON.stringify([canonicalPaperDoi(row.source), row.temperature_c, row.event, row.Counterion ?? '']);
+  const key = row => JSON.stringify([canonicalPaperDoi(row.source), row.temperature_c, row.event, row.method, row.temperature_type, row.Counterion ?? '']);
   const hasProvenance = row => Boolean(row.source_page?.trim() || row.notes?.trim());
   const documented = new Map();
   for (const row of rows) {
@@ -3238,15 +3366,19 @@ function distinctMeltingPoints(rows) {
 function meltingPointSection(rows, onPaper = false) {
   return `<section class="sec" id="mp">
     ${studyHeading(sectionIcon('mp') + 'Melting Point')}
-    <div class="dtab mp-table">
+    <div class="dtab record-table mp-table">
       <table>
-        <thead><tr>${onPaper ? '<th scope="col">Compound</th>' : ''}<th scope="col">Temperature, °C</th><th scope="col">Reported event</th><th scope="col">Counterion</th><th scope="col">Source</th></tr></thead>
+        <thead><tr>${onPaper ? '<th scope="col">Compound</th>' : ''}<th scope="col">Temperature, °C</th><th scope="col">Reported event</th><th scope="col">Method</th><th scope="col">Counterion</th><th scope="col">Source</th></tr></thead>
         <tbody>${rows.map(row => `<tr>
           ${onPaper ? `<td>${studyNameCell(row)}</td>` : ''}
-          <td>${esc(row.temperature_c)}</td>
+          <td><strong>${esc(row.temperature_c)}</strong><small>${esc(row.temperature_form)}</small></td>
           <td>${esc(row.event)}</td>
+          <td>${esc(row.method)}<small>${esc(row.temperature_type)}</small></td>
           <td>${esc(row.Counterion || '–')}</td>
-          <td>${row.source ? (onPaper ? esc(row.source) : doi(row.source.trim().toLowerCase())) : row.url ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(row.notes || 'Supplier datasheet')}</a>` : '–'}</td>
+          <td>${onPaper ? '' : row.source?.startsWith('10.') ? doi(row.source.trim().toLowerCase()) :
+            row.url ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(row.source || 'Supplier datasheet')}</a>` : '–'}
+            ${row.source_page || row.notes ? `<details class="stability-details"><summary>Details</summary>
+              ${row.source_page ? `<small>${esc(row.source_page)}</small>` : ''}${esc(row.notes || '')}</details>` : onPaper ? '–' : ''}</td>
         </tr>`).join('')}</tbody>
       </table>
     </div>
@@ -3299,7 +3431,7 @@ async function compoundPage(id) {
   const saltForms = c.salts.slice(0, 6).flatMap(salt =>
     (c.salt_coefficients?.[salt] ?? [1]).map(coefficient =>
       `<span class="saltchip">${esc(formatCounterion(salt, coefficient))}</span>`));
-  app.innerHTML = `<div class="page">
+  app.innerHTML = `<div class="page compound-page">
   <p class="crumbs"><a href="#/">Home</a> / <a href="#/compounds">Compounds</a> / <a href="#/compounds?metal=${esc(metalsOf(c.m)[0])}">${esc(c.m)}</a> / ${id}</p>
   <p><a class="btn ghost" id="back-to-results" href="${esc(catalogReturn ?? '#/compounds')}"><span aria-hidden="true">←</span> Back to results</a></p>
   <div class="chead">
@@ -3369,6 +3501,7 @@ async function compoundPage(id) {
   app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard?.writeText(b.dataset.copy); b.textContent = 'copied'; });
   fillStudySections(data, id, meltingPoints);
   showLiterature(data, meltingPoints);
+  stopSectionTracking = trackStudySections($('.compound-page'));
 }
 
 function showLiterature({ c, dark, light, mechanistic }, meltingPoints) {
@@ -3823,7 +3956,7 @@ const lpConditions = r => [r.pH != null && `pH ${r.pH}`, r.temperature_C != null
 
 function lpPointDetails(r) {
   return measurementDetails({
-    result: [r.type_authors, lpValue(r)].filter(Boolean).join(' '),
+    result: lpValue(r),
     conditions: [r.paperCompound && studyName(r), r.aqueous_phase, lpConditions(r),
       lpOffScale(r.value) && 'Outside the plotted range'].filter(Boolean).join(' · '),
     method: [r.method, r.detection].filter(Boolean).join(' · '),
@@ -3893,7 +4026,7 @@ function showLipophilicity(records, scope, compoundId) {
       const open = expanded.has(i), conditions = lpConditions(r);
       const method = [r.method, r.detection].filter(Boolean).map(esc).join(' · ');
       return `<tr>
-        <td class="lp-result">${esc([r.type_authors, lpValue(r)].filter(Boolean).join(' '))}</td>
+        <td class="lp-result">${esc(lpValue(r))}</td>
         <td>${esc(r.aqueous_phase || '–')}${conditions ? `<small>${esc(conditions)}</small>` : ''}</td>
         <td>${studyNameCell(r)}</td>
         <td><code>${esc(formatCounterion(r.counterion, r.counterion_stoichiometry) || '–')}</code></td>

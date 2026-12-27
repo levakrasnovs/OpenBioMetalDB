@@ -19,7 +19,7 @@
 <link rel="icon" type="image/svg+xml" sizes="any" href="img/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=143">
+<link rel="stylesheet" href="style.css?v=150">
 <link rel="stylesheet" href="trxr.css?v=2">
 <link rel="stylesheet" href="atlas.css?v=5">
 <script>try{const t=localStorage.getItem('obmd-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -93,7 +93,13 @@
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
   </button>
   <div class="right" id="header-menu">
-    <nav aria-label="Main navigation"><a href="#/">Home</a><a href="#/compounds">Compounds</a><a href="#/compounds?has=invivo">In vivo</a><a href="#/compounds?has=ic50">Cytotoxicity</a><a href="#/compounds?has=logp">Lipophilicity</a><a href="#/data">Download and cite</a></nav>
+    <nav aria-label="Main navigation">
+      <a href="#/">Home</a>
+      <a href="#/compounds">Compounds</a>
+      <a href="#/compounds?view=papers">Papers</a>
+      <details id="datasets"><summary>Datasets</summary><div id="dataset-links"></div></details>
+      <a href="#/data">Download &amp; Cite</a>
+    </nav>
     <button type="button" class="login" id="login" aria-label="Login with ORCID" hidden>
       Login <img src="img/orcid.svg" width="20" height="20" alt="">
     </button>
@@ -200,6 +206,6 @@
 <script src="atlas.js?v=9"></script>
 <script src="trxr.js?v=5"></script>
 <script src="biomolecules.js?v=1"></script>
-<script src="app.js?v=367"></script>
+<script src="app.js?v=379"></script>
 </body>
 </html>
