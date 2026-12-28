@@ -65,6 +65,17 @@ const biomolecules = (() => {
     const id = cache?.key(r);
     return id ? `<a href="${link(id)}" title="Search across papers · ${cache.groups.get(id)?.size ?? 0} compounds">${esc(r.Molecular_entity)}</a>` : esc(r.Molecular_entity);
   }
+  function proteinLinks(row) {
+    const {UniProt_ID: u, ChEMBL_target_ID: c, Protein_species: species} = row;
+    if (!u || !species || !/^[A-Z0-9]{6,10}(-[0-9]+)?$/.test(u)) return '';
+    const anchor = (base, id, label) =>
+      `<a href="${base}${id}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+    const links = [anchor('https://www.uniprot.org/uniprotkb/', u + '/entry', 'UniProt ' + u)];
+    if (/^CHEMBL[0-9]+$/.test(c || '')) {
+      links.push(anchor('https://www.ebi.ac.uk/chembl/explore/target/', c, c));
+    }
+    return `<small><i>${esc(species)}</i> · ${links.join(' · ')}</small>`;
+  }
   function page(data,q) {
     if (!data) {
       app.innerHTML = '<div class="page">Mechanistic evidence is unavailable. <a href="#/compounds">Back to compounds</a></div>';
@@ -77,6 +88,7 @@ const biomolecules = (() => {
     app.innerHTML = `<div class="page bm-page">
       <p class="eyebrow"><a href="#/compounds">Compounds</a> / <a href="#/biomolecules">Biomolecules</a></p>
       <h2>${g ? title(g) : 'Search by biomolecule'}</h2>
+      ${g ? [...new Set(g.rows.map(proteinLinks).filter(Boolean))].join('<br>') : ''}
       <p class="sub">Mechanistic evidence · Unique OBMD IDs across papers. Formulations count once per compound. A measured response alone does not establish binding.</p>
       <div class="bm-box"><input type="search" aria-label="Biomolecule or gene" placeholder="Biomolecule or gene, e.g. STING, CD274, GPX4" spellcheck="false" value="${esc(term)}"><div class="bm-hits"></div></div>
       <div id="bm-content"></div></div>`;
@@ -126,5 +138,5 @@ const biomolecules = (() => {
     }
     scrollTo(0,0);
   }
-  return {index, suggestions, matrixLink, page};
+  return {index, suggestions, matrixLink, proteinLinks, page};
 })();

@@ -152,7 +152,7 @@ async function matchAlertMeasurements(route, measurements, index, metadata, comp
     if (!structureResults.has(key)) structureResults.set(key, structureSearch(CS.smi, CS.mode, CS.thr));
     CS.res = await structureResults.get(key);
   }
-  const { baseOK, facets, matchesPaperQuery, assayOK } = catalogCriteria(context);
+  const { baseOK, facets, scope, observations, matchesPaperQuery, assayOK } = catalogCriteria(context);
   const requiredKinds = [...st.has].filter(kind => kind !== 'mechanistic' && Object.hasOwn(FILTER_KIND, kind));
   if (requiredKinds.includes('invivo')) requiredKinds.push(...IV);
   const ic = hasICFilter(st);
@@ -165,8 +165,8 @@ async function matchAlertMeasurements(route, measurements, index, metadata, comp
       const compound = compounds.get(compoundId);
       let matches = false;
       if (compound && baseOK(compound)) {
-        const { otherFacetsOK, weightOK, logpOK, meltingOK, publicationOK } = facets(compound);
-        matches = otherFacetsOK && weightOK && logpOK && meltingOK && publicationOK;
+        const { otherFacetsOK, weightOK } = facets(compound);
+        matches = otherFacetsOK && weightOK && observations(scope(context.sources.compounds.get(compoundId))).ok;
       }
       compoundMatches.set(compoundId, matches);
     }
