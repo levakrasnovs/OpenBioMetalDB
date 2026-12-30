@@ -60,7 +60,7 @@ async function loadCompound(id) {
 let mechanisticEvidenceLoading;
 function loadMechanisticData() {
   if (!localOrcid) return null;
-  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=21').then(response => {
+  mechanisticEvidenceLoading ??= fetch('mechanistic_evidence.json?v=31').then(response => {
     if (!response.ok) throw new Error('Could not load mechanistic evidence');
     return response.json();
   }).catch(() => {
@@ -567,7 +567,7 @@ async function route() {
   stopSectionTracking = null;
   hideTip();
   if (location.hash === '#/account') return accountPage();
-  if (!IDX) { IDX = await fetch('index.json?v=106').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
+  if (!IDX) { IDX = await fetch('index.json?v=107').then(r => r.json()); IDX.compounds.forEach(c => BY[c.id] = c); PM = await fetch('paper_meta.json?v=10').then(r => r.json()).catch(() => ({})); }
   const h = location.hash.slice(1) || '/';
   const [encodedPath, qs] = h.split('?'); const path = decodeURIComponent(encodedPath); const q = new URLSearchParams(qs || '');
   highlightNavigation(path, q);
@@ -2556,8 +2556,8 @@ function mechanisticCard(rows, showCompound, id) {
   const assignment = row.Target_assignment;
   return `<li class="mechanistic-observation" id="${id}">
     <div class="mechanistic-subject">
-      <strong>${esc(row.Molecular_entity)}</strong>
-      ${row.Gene_symbol && row.Gene_symbol.toLowerCase() !== row.Molecular_entity.toLowerCase() ? `<small>${esc(row.Gene_symbol)}</small>` : ''}
+      <strong>${biomolecules.label(row)}</strong>
+      ${biomolecules.showGene(row) ? `<small>${esc(row.Gene_symbol)}</small>` : ''}
       ${biomolecules.proteinLinks(row)}
       <span class="mechanistic-directions">${mechanisticDirections(rows)}</span>
       ${showCompound && row.paperCompound ? `<span>${studyNameCell(row)}</span>` : ''}
@@ -2661,7 +2661,7 @@ function mechanisticMatrix(groups, open, dimension, groupId) {
     }
   });
   const ordered = [...entities.values()].sort((a, b) => b.cells.size - a.cells.size || a.rank - b.rank
-    || a.row.Molecular_entity.localeCompare(b.row.Molecular_entity, 'en', { numeric: true }));
+    || biomolecules.display(a.row).localeCompare(biomolecules.display(b.row), 'en', { numeric: true }));
   const cell = (entity, column) => {
     const cards = entity.cells.get(column);
     if (!cards) return `<td class="mechanistic-matrix-empty" title="Not recorded for this ${dimension.noun}"></td>`;
@@ -2672,7 +2672,7 @@ function mechanisticMatrix(groups, open, dimension, groupId) {
     const words = kinds.map(kind => MECHANISTIC_DIRECTIONS[kind]?.[1] ?? mechanisticTagText(kind)).join(', ');
     const header = columns[column];
     const name = formulationOf(header) ? `${dimension.label(header)} (${formulationOf(header)})` : dimension.label(header);
-    const title = `${name} · ${entity.row.Molecular_entity}: ${words || 'direction not recorded'} · ${rows.length} observation${rows.length === 1 ? '' : 's'}`;
+    const title = `${name} · ${biomolecules.display(entity.row)}: ${words || 'direction not recorded'} · ${rows.length} observation${rows.length === 1 ? '' : 's'}`;
     const negative = kinds.length > 0 && kinds.every(kind => kind === 'no_effect');
     return `<td><a href="#" class="mechanistic-matrix-cell${negative ? ' is-negative' : ''}" data-mech-card="${cards[0].id}" title="${esc(title)}" aria-label="${esc(title)}">${esc(symbols || '•')}</a></td>`;
   };
@@ -2681,7 +2681,7 @@ function mechanisticMatrix(groups, open, dimension, groupId) {
     <summary>Overview: ${formatCount.format(ordered.length)} biomolecule${ordered.length === 1 ? '' : 's'} × ${formulations.size} ${dimension.noun}${formulations.size === 1 ? '' : 's'}${columns.length > formulations.size ? ' (' + columns.length + ' columns by formulation)' : ''}</summary>
     <div class="mechanistic-matrix-scroll"><table>
       <thead><tr><th scope="col">Biomolecule</th>${columns.map(row => `<th scope="col"${dimension.noun === 'paper' ? ' class="is-doi"' : ''}><a href="${esc(dimension.href(row))}" data-mech-group="${groupId(dimension.key(row))}" title="${esc(dimension.title(row))}">${esc(dimension.label(row))}</a>${[dimension.note(row), formulationOf(row)].some(Boolean) ? `<small>${esc([dimension.note(row), formulationOf(row)].filter(Boolean).join(' · '))}</small>` : ''}</th>`).join('')}</tr></thead>
-      <tbody>${ordered.map(entity => `<tr><th scope="row">${biomolecules.matrixLink(entity.row)}${entity.row.Gene_symbol && entity.row.Gene_symbol.toLowerCase() !== entity.row.Molecular_entity.toLowerCase() ? ` <small>${esc(entity.row.Gene_symbol)}</small>` : ''}</th>${columns.map((_, column) => cell(entity, column)).join('')}</tr>`).join('')}</tbody>
+      <tbody>${ordered.map(entity => `<tr><th scope="row">${biomolecules.matrixLink(entity.row)}${biomolecules.showGene(entity.row) ? ` <small>${esc(entity.row.Gene_symbol)}</small>` : ''}</th>${columns.map((_, column) => cell(entity, column)).join('')}</tr>`).join('')}</tbody>
     </table></div>
     <p class="mechanistic-matrix-key">↑ increase · ↓ decrease or inhibition · ⇄ binding · ▲ stabilization · ± sensitivity · ~ change of unstated direction · = no change under the tested conditions. An empty cell means no observation is recorded for that pair. Click a cell to open its record.</p>
   </details>` };
@@ -2712,9 +2712,9 @@ function bindMechanisticFilters(rows, filters = { query: '', type: '', cellLine:
   const cards = mechanisticCards(rows).map(cardRows => ({
     rows: cardRows,
     rank: Math.min(...cardRows.map(rank)),
-    terms: [normalize(cardRows[0].Molecular_entity), normalize(cardRows[0].Gene_symbol)],
+    terms: [cardRows[0].Molecular_entity, cardRows[0].Gene_symbol, biomolecules.display(cardRows[0]), biomolecules.full(cardRows[0])].map(normalize),
   })).sort((a, b) => a.rank - b.rank
-    || a.rows[0].Molecular_entity.localeCompare(b.rows[0].Molecular_entity, 'en', { numeric: true }));
+    || biomolecules.display(a.rows[0]).localeCompare(biomolecules.display(b.rows[0]), 'en', { numeric: true }));
   cards.forEach((card, i) => { card.id = `mech-card-${i}`; });
   const matrix = $('#mechanistic-matrix');
   let matrixOpen;

@@ -1,6 +1,6 @@
 let trxrRequest;
 function trxrData() {
-  return trxrRequest ??= fetch('trxr.json?v=3').then(res => {
+  return trxrRequest ??= fetch('trxr.json?v=12').then(res => {
     if (!res.ok) throw Error(res.status);
     return res.json();
   }).catch(err => { trxrRequest = null; throw err; });
@@ -90,7 +90,7 @@ async function trxrPage(params) {
     `<a href="#/c/${r.OBMD_ID}">${r.OBMD_ID}</a>` : '<small>Unlinked</small>'}`;
   const paper = r => `<a href="${esc(extUrl(r.doi))}" target="_blank" rel="noopener">${esc(r.doi)} ↗</a>`;
   const field = (name,val) => val ? `<div><b>${esc(name)}</b> ${esc(val)}</div>` : '';
-  const obs = r => `<article><b>${r.Record_ID} · ${esc(r.Molecular_entity)}</b> · ${esc(mechanisticAssignment(r.Target_assignment))}
+  const obs = r => `<article><b>${r.Record_ID} · ${biomolecules.label(r)}</b> · ${esc(mechanisticAssignment(r.Target_assignment))}
     <p>${esc(r.Observed_effect)}</p>
     ${field('Result',[r.Endpoint,r.Value,r.Error && '± '+r.Error,r.Unit].filter(Boolean).join(' '))}
     ${field('Assay',[r.Assay_type,r.Assay_context,r.Protein_species,r.Cell_line,r.Concentration,r.Exposure_time,r.Formulation].filter(Boolean).join(' · ').replaceAll('_',' '))}

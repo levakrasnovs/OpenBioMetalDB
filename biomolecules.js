@@ -15,6 +15,13 @@ const biomolecules = (() => {
     enzyme: ['Enzyme inhibition tested', r => ['biochemical_inhibition_supported','no_inhibition_observed_under_tested_conditions'].includes(r.Target_assignment) || (r.Assay_type || '').split(/;\s*/).includes('purified_enzyme_activity')],
     response: ['Expression / phosphorylation', r => r.Target_assignment === 'expression_or_phosphorylation_response_only']
   };
+  const display = r => r.Display_name || r.Molecular_entity;
+  const full = r => r.UniProt_name || r.Entity_description || '';
+  const tooltip = r => full(r) && [full(r), r.UniProt_ID && ('UniProt · '+r.UniProt_ID),
+    r.Protein_species, r.Molecular_entity !== display(r) && r.Molecular_entity].filter(Boolean).join(' · ');
+  const hint = text => text ? ` title="${esc(text)}"` : '';
+  const label = r => `<span${hint(tooltip(r))}>${esc(display(r))}</span>`;
+  const showGene = r => r.Gene_symbol && r.Gene_symbol.toLowerCase() !== display(r).toLowerCase();
   let cache;
   function index(data) {
     if (cache?.data === data) return cache;
@@ -33,11 +40,12 @@ const biomolecules = (() => {
       if (!groups.has(id)) groups.set(id, {id, rows:[], names:new Map(), terms:new Set()});
       const g = groups.get(id);
       g.rows.push(r);
-      g.names.set(r.Molecular_entity, (g.names.get(r.Molecular_entity) || 0) + 1);
-      for (const alias of [r.Molecular_entity, r.Gene_symbol, r.Measured_form]) if (alias) g.terms.add(norm(alias));
+      g.names.set(display(r), (g.names.get(display(r)) || 0) + 1);
+      for (const alias of [r.Molecular_entity, display(r), full(r), r.Gene_symbol, r.Measured_form]) if (alias) g.terms.add(norm(alias));
     }
     for (const g of groups.values()) {
       g.title = [...g.names].sort((a,b) => b[1]-a[1])[0][0];
+      g.description = [...new Set(g.rows.map(full).filter(Boolean))].join(' · ');
       g.symbol = g.id.startsWith('gene:') ? g.id.slice(5) : '';
       const aliases = {TXNRD1:['TrxR1'],TXNRD2:['TrxR2'],STING1:['TMEM173'],MB21D1:['CGAS'],H2AX:['H2AFX','γH2AX']};
       for (const alias of aliases[g.symbol] || []) g.terms.add(norm(alias));
@@ -49,7 +57,7 @@ const biomolecules = (() => {
     return cache = {data,groups,key,list};
   }
   const link = id => '#/biomolecules?target=' + encodeURIComponent(id);
-  const title = g => esc(g.title) + (g.symbol && norm(g.title)!==norm(g.symbol) ? ' <small>'+esc(g.symbol)+'</small>' : '');
+  const title = g => `<span${hint(g.description)}>${esc(g.title)}</span>` + (g.symbol && norm(g.title)!==norm(g.symbol) ? ' <small>'+esc(g.symbol)+'</small>' : '');
   function matches(list, term) {
     const t = norm(term);
     if (!t) return list;
@@ -63,17 +71,25 @@ const biomolecules = (() => {
   }
   function matrixLink(r) {
     const id = cache?.key(r);
-    return id ? `<a href="${link(id)}" title="Search across papers · ${cache.groups.get(id)?.size ?? 0} compounds">${esc(r.Molecular_entity)}</a>` : esc(r.Molecular_entity);
+    if (!id) return label(r);
+    const tip = [tooltip(r), `Search across papers · ${cache.groups.get(id)?.size ?? 0} compounds`].filter(Boolean).join(' — ');
+    return `<a href="${link(id)}"${hint(tip)}>${esc(display(r))}</a>`;
   }
   function proteinLinks(row) {
     const {UniProt_ID: u, ChEMBL_target_ID: c, Protein_species: species} = row;
-    if (!u || !species || !/^[A-Z0-9]{6,10}(-[0-9]+)?$/.test(u)) return '';
+    if (!species) return '';
     const anchor = (base, id, label) =>
       `<a href="${base}${id}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
-    const links = [anchor('https://www.uniprot.org/uniprotkb/', u + '/entry', 'UniProt ' + u)];
-    if (/^CHEMBL[0-9]+$/.test(c || '')) {
-      links.push(anchor('https://www.ebi.ac.uk/chembl/explore/target/', c, c));
+    const links = [];
+    if (/^[A-Z0-9]{6,10}(-[0-9]+)?$/.test(u || '')) {
+      links.push(anchor('https://www.uniprot.org/uniprotkb/', u + '/entry', 'UniProt ' + u));
     }
+    if (/^CHEMBL[0-9]+$/.test(c || '')) {
+      const kind = {'PROTEIN FAMILY':'Family', 'PROTEIN COMPLEX':'Complex',
+        'PROTEIN COMPLEX GROUP':'Complex group'}[row.ChEMBL_target_type];
+      if (kind || links.length) links.push(anchor('https://www.ebi.ac.uk/chembl/explore/target/', c, kind ? kind + ' · ' + c : c));
+    }
+    if (!links.length) return '';
     return `<small><i>${esc(species)}</i> · ${links.join(' · ')}</small>`;
   }
   function page(data,q) {
@@ -138,5 +154,5 @@ const biomolecules = (() => {
     }
     scrollTo(0,0);
   }
-  return {index, suggestions, matrixLink, proteinLinks, page};
+  return {display, full, label, showGene, index, suggestions, matrixLink, proteinLinks, page};
 })();
